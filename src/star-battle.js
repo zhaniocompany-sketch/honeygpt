@@ -115,7 +115,7 @@ export function registerStarBattle(bot) {
     const commandMatch = /^\/startfreeinfinity(?:@\w+)?\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(ctx.message.text.trim());
     const duration = parseDuration(commandMatch?.[1]);
     const prizeText = (commandMatch?.[2] || '').replace(/^приз\s*:\s*/i, '').trim().slice(0, 200);
-    if (!duration) return ctx.reply('Использование: /startfreeinfinity 5m Приз: титул победителя\\nДлительность: от 1 минуты до 24 часов.');
+    if (!duration) return ctx.reply('Использование: /startfreeinfinity 5m Приз: титул победителя\nДлительность: от 1 минуты до 24 часов.');
     const existing = await pool.query("SELECT id FROM honey_star_events WHERE chat_id=$1 AND status IN ('pending','active')", [ctx.chat.id]);
     if (existing.rowCount) return ctx.reply('Уже есть подготовленный или активный Star Battle. Сначала заверши его командой /starbattle_stop.');
     const created = await pool.query(
@@ -124,10 +124,10 @@ export function registerStarBattle(bot) {
     );
     const id = created.rows[0].id;
     await ctx.reply(
-      '🆓 <b>STAR BATTLE FREE INFINITY — ПОДГОТОВКА</b>\\n\\n' +
-      '⏱ Таймер: <b>' + durationLabel(duration) + '</b>\\n' +
-      (prizeText ? '🎁 Приз: <b>' + escapeHtml(prizeText) + '</b>\\n' : '') +
-      '\\nУчастник перебивает текущего лидера обычным сообщением в чате. Повторные сообщения лидера подряд не продлевают таймер. Когда другой участник перебивает лидера, таймер сбрасывается на полный интервал. Если за это время никто не перебьёт лидера, ивент завершится.\\n\\n' +
+      '🆓 <b>STAR BATTLE FREE INFINITY — ПОДГОТОВКА</b>\n\n' +
+      '⏱ Таймер: <b>' + durationLabel(duration) + '</b>\n' +
+      (prizeText ? '🎁 Приз: <b>' + escapeHtml(prizeText) + '</b>\n' : '') +
+      '\nУчастник перебивает текущего лидера обычным сообщением в чате. Повторные сообщения лидера подряд не продлевают таймер. Когда другой участник перебивает лидера, таймер сбрасывается на полный интервал. Если за это время никто не перебьёт лидера, ивент завершится.\n\n' +
       '💡 Полностью бесплатный режим: Stars и платные сообщения не требуются.',
       { parse_mode: 'HTML', ...Markup.inlineKeyboard([
         [Markup.button.callback('✅ Запустить Free Infinity', 'starbattle:confirm:' + id)],
@@ -228,7 +228,7 @@ export function registerStarBattle(bot) {
     }
 
     const started = await pool.query(
-      "UPDATE honey_star_events SET status='active', scheduled_end_at=CASE WHEN is_infinity THEN NULL ELSE NOW() + duration_seconds * INTERVAL '1 second' END, ends_at=NOW() + (duration_seconds - CASE WHEN is_infinity THEN 0 ELSE $3 END) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at, prize_text, is_infinity",
+      "UPDATE honey_star_events SET status='active', scheduled_end_at=CASE WHEN is_infinity THEN NULL ELSE NOW() + duration_seconds * INTERVAL '1 second' END, ends_at=NOW() + (duration_seconds - CASE WHEN is_infinity THEN 0 ELSE $3 END) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at, prize_text, is_infinity, is_free",
       [id, ctx.chat.id, Math.floor(Math.random() * 59) + 1]
     );
     if (!started.rowCount) return ctx.answerCbQuery('Ивент уже подтверждён или отменён.', { show_alert: true });
@@ -242,6 +242,7 @@ export function registerStarBattle(bot) {
         scheduled_end_at: started.rows[0].scheduled_end_at,
         prize_text: started.rows[0].prize_text,
         is_infinity: started.rows[0].is_infinity,
+        is_free: started.rows[0].is_free,
         ranking: []
       }),
       {
@@ -292,7 +293,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return;
     const r = await pool.query(
-      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity, is_free FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount) return ctx.reply('Star Battle ещё не запускался.');
