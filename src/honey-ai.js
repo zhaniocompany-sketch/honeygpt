@@ -1,3 +1,5 @@
+import { config } from './config.js';
+
 const API_URL = 'https://router.huggingface.co/v1/chat/completions';
 const MAX_HISTORY_MESSAGES = 10;
 const COOLDOWN_MS = 6000;
@@ -36,7 +38,7 @@ export function resetHoneyAI(chatId, userId) {
 }
 
 export async function askHoneyAI({ chatId, userId, userName, prompt }) {
-  if (!process.env.HF_TOKEN?.trim()) {
+  if (!config.hfToken) {
     const error = new Error('HF_TOKEN is not configured');
     error.code = 'NOT_CONFIGURED';
     throw error;
@@ -67,11 +69,11 @@ export async function askHoneyAI({ chatId, userId, userName, prompt }) {
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${process.env.HF_TOKEN.trim()}`,
+        Authorization: `Bearer ${config.hfToken}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        model: process.env.HF_MODEL?.trim() || 'deepseek-ai/DeepSeek-V4.1-Flash:cheapest',
+        model: config.hfModel,
         messages,
         max_tokens: 350,
         temperature: 0.8,
