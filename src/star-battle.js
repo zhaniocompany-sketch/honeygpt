@@ -41,14 +41,16 @@ function renderEventCard(event, finished = false) {
   const elapsed = Math.max(0, duration - remaining);
   const progress = Math.min(10, Math.max(0, Math.floor((elapsed / duration) * 10)));
   const bar = '▰'.repeat(progress) + '▱'.repeat(10 - progress);
-  const inFinalMinute = !finished && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
-  const state = finished ? '🏁 ЗАВЕРШЁН' : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН');
+  const infinityMode = Boolean(event.is_infinity);
+  const inFinalMinute = !finished && !infinityMode && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
+  const state = finished ? '🏁 ЗАВЕРШЁН' : (infinityMode ? '🔁 INFINITY MODE' : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН'));
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
   const prizeLine = event.prize_text ? '🎁 <b>Приз:</b> ' + escapeHtml(event.prize_text) + '\n' : '';
   return '⭐ <b>STAR BATTLE</b>\n' + prizeLine +
     '━━━━━━━━━━━━━━━━━━\n' +
     state + '\n' +
     '⏳ Осталось: <b>' + durationLabel(remaining) + '</b>\n' +
+    (infinityMode ? '🔄 После каждого нового платного сообщения таймер сбрасывается на ' + durationLabel(duration) + '.\n' : '') +
     bar + '\n' +
     '🏆 <b>Текущий топ-3</b>\n' + formatRank(rank) + '\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
@@ -102,6 +104,38 @@ async function finishExpired(bot) {
 }
 
 export function registerStarBattle(bot) {
+
+  bot.command('startstarbattleinfinity', async (ctx) => {
+    if (!['group', 'supergroup'].includes(ctx.chat?.type)) return ctx.reply('Запусти команду в подключённой группе.');
+    if (!isProjectOwner(ctx.from?.id)) return ctx.reply('⛔ Команда доступна только владельцу или подвладельцу HoneyBot.');
+    const bound = await getBoundGroup();
+    if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return ctx.reply('Это не подключённая группа HoneyBot.');
+
+    const commandMatch = /^\\/startstarbattleinfinity(?:@\\w+)?\\s+(\\S+)(?:\\s+([\\s\\S]*))?$/i.exec(ctx.message.text.trim());
+    const duration = parseDuration(commandMatch?.[1]);
+    const prizeText = (commandMatch?.[2] || '').replace(/^приз\\s*:\\s*/i, '').trim().slice(0, 200);
+    if (!duration) return ctx.reply('Использование: /startstarbattleinfinity 5m Приз: символический титул\\nДлительность: от 1 минуты до 24 часов.');
+    const existing = await pool.query("SELECT id FROM honey_star_events WHERE chat_id=$1 AND status IN ('pending','active')", [ctx.chat.id]);
+    if (existing.rowCount) return ctx.reply('Уже есть подготовленный или активный Star Battle. Сначала заверши его командой /starbattle_stop.');
+    const created = await pool.query(
+      "INSERT INTO honey_star_events (chat_id,status,duration_seconds,created_by,prize_text,is_infinity) VALUES ($1,'pending',$2,$3,$4,TRUE) RETURNING id",
+      [ctx.chat.id, duration, ctx.from.id, prizeText || null]
+    );
+    const id = created.rows[0].id;
+    await ctx.reply(
+      '⭐ <b>STAR BATTLE INFINITY — ПОДГОТОВКА</b>\\n\\n' +
+      '⏱ Таймер: <b>' + durationLabel(duration) + '</b>\\n' +
+      (prizeText ? '🎁 Приз: <b>' + escapeHtml(prizeText) + '</b>\\n' : '') +
+      '\\nКаждое новое платное сообщение Stars от участника сбрасывает таймер на полный указанный интервал. Если в течение интервала никто не отправит новое платное сообщение, ивент завершится.\\n\\n' +
+      'Перед запуском включи платные сообщения Stars в настройках группы и подтверди это кнопкой. Участие добровольное; приз должен быть символическим, без денежной или материальной стоимости.',
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard([
+        [Markup.button.callback('✅ Подтверждаю — запустить Infinity', 'starbattle:confirm:' + id)],
+        [Markup.button.callback('✖ Отмена', 'starbattle:cancel:' + id)]
+      ]) }
+    );
+  });
+
+
   bot.command('starbattle', async (ctx) => {
     if (!['group', 'supergroup'].includes(ctx.chat?.type)) return ctx.reply('Запусти команду в подключённой группе.');
     if (!isProjectOwner(ctx.from?.id)) return ctx.reply('⛔ Команда доступна только владельцу или подвладельцу HoneyBot.');
@@ -160,10 +194,9 @@ export function registerStarBattle(bot) {
       return;
     }
 
-    const randomCutoffSeconds = Math.floor(Math.random() * 59) + 1;
     const started = await pool.query(
-      "UPDATE honey_star_events SET status='active', scheduled_end_at=NOW() + duration_seconds * INTERVAL '1 second', ends_at=NOW() + (duration_seconds - $3) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at",
-      [id, ctx.chat.id, randomCutoffSeconds]
+      "UPDATE honey_star_events SET status='active', scheduled_end_at=CASE WHEN is_infinity THEN NULL ELSE NOW() + duration_seconds * INTERVAL '1 second' END, ends_at=NOW() + (duration_seconds - CASE WHEN is_infinity THEN 0 ELSE $3 END) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at, prize_text, is_infinity",
+      [id, ctx.chat.id, Math.floor(Math.random() * 59) + 1]
     );
     if (!started.rowCount) return ctx.answerCbQuery('Ивент уже подтверждён или отменён.', { show_alert: true });
     await ctx.answerCbQuery('Star Battle запущен!');
@@ -174,7 +207,8 @@ export function registerStarBattle(bot) {
         duration_seconds: started.rows[0].duration_seconds,
         ends_at: started.rows[0].ends_at,
         scheduled_end_at: started.rows[0].scheduled_end_at,
-        prize_text: prizeText,
+        prize_text: started.rows[0].prize_text,
+        is_infinity: started.rows[0].is_infinity,
         ranking: []
       }),
       {
@@ -194,7 +228,7 @@ export function registerStarBattle(bot) {
       return ctx.answerCbQuery('Эта панель не относится к подключённой группе.');
     }
     const r = await pool.query(
-      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id, prize_text FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id, prize_text, is_infinity FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount || r.rows[0].status !== 'active') {
@@ -210,11 +244,12 @@ export function registerStarBattle(bot) {
   bot.command('starbattle_help', async (ctx) => {
     await ctx.reply(
       '⭐ <b>STAR BATTLE — команды</b>\n\n' +
-      '/starbattle 10m Приз: звание победителя — создать ивент\n' +
+      '/starbattle 10m Приз: звание победителя — обычный ивент\n' +
+    '/startstarbattleinfinity 5m Приз: титул — Infinity: каждое новое платное сообщение сбрасывает таймер на 5 минут\n' +
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
-      'Время: 1m–24h. Приз указывается после длительности и может быть только символическим. Каждый статус отправляется новым сообщением каждые 20 секунд, старые сообщения не редактируются.',
+      'Время: 1m–24h. Приз — только символический. Обычный режим завершается по таймеру; Infinity перезапускает таймер после каждого нового платного сообщения. Статусы отправляются отдельными сообщениями каждые 20 секунд.',
       { parse_mode: 'HTML' }
     );
   });
@@ -259,7 +294,7 @@ export function registerStarBattle(bot) {
     try {
       await client.query('BEGIN');
       const eventResult = await client.query(
-        "SELECT id, ranking FROM honey_star_events WHERE chat_id=$1 AND status='active' AND ends_at > NOW() FOR UPDATE",
+        "SELECT id, ranking, duration_seconds, is_infinity FROM honey_star_events WHERE chat_id=$1 AND status='active' AND ends_at > NOW() FOR UPDATE",
         [ctx.chat.id]
       );
       if (!eventResult.rowCount) {
@@ -281,7 +316,7 @@ export function registerStarBattle(bot) {
         { id: msg.from.id, name: mention(msg.from), username: msg.from.username || null },
         ...previous.filter((u) => Number(u.id) !== Number(msg.from.id))
       ].slice(0, 3);
-      await client.query('UPDATE honey_star_events SET ranking=$2::jsonb WHERE id=$1', [event.id, JSON.stringify(nextRanking)]);
+      await client.query('UPDATE honey_star_events SET ranking=$2::jsonb, ends_at=CASE WHEN is_infinity THEN NOW() + duration_seconds * INTERVAL \'1 second\' ELSE ends_at END WHERE id=$1', [event.id, JSON.stringify(nextRanking)]);
       await client.query('COMMIT');
 
       const currentPlace = nextRanking.findIndex((u) => Number(u.id) === Number(msg.from.id)) + 1;
