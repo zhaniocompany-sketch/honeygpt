@@ -43,6 +43,7 @@ function renderEventCard(event, finished = false) {
   const bar = '▰'.repeat(progress) + '▱'.repeat(10 - progress);
   const infinityMode = Boolean(event.is_infinity);
   const freeMode = Boolean(event.is_free);
+  const safeMode = Boolean(event.safe_mode);
   const inFinalMinute = !finished && !infinityMode && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
   const state = finished ? '🏁 ЗАВЕРШЁН' : (infinityMode ? (freeMode ? '🆓 FREE INFINITY' : '🔁 INFINITY MODE') : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН'));
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
@@ -55,12 +56,12 @@ function renderEventCard(event, finished = false) {
     bar + '\n' +
     '🏆 <b>Текущий топ-3</b>\n' + formatRank(rank) + '\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
-    '<i>Статус обновляется автоматически каждые 20 секунд. Участие добровольное.</i>';
+    '<i>' + (safeMode ? 'Safe Mode: статус раз в 60 секунд.' : 'Обычный режим: статус раз в 20 секунд.') + ' Участие добровольное.</i>';
 }
 
 async function refreshActiveStatuses(bot) {
   const result = await pool.query(
-    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity, is_free FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
+    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity, is_free, safe_mode FROM honey_star_events WHERE status='active' AND ends_at > NOW() AND (last_status_at IS NULL OR last_status_at <= NOW() - CASE WHEN safe_mode THEN INTERVAL '60 seconds' ELSE INTERVAL '20 seconds' END)"
   );
   for (const event of result.rows) {
     const statusMessage = await bot.telegram.sendMessage(
@@ -72,7 +73,7 @@ async function refreshActiveStatuses(bot) {
       return null;
     });
     if (statusMessage) {
-      await pool.query('UPDATE honey_star_events SET status_message_id=$2 WHERE id=$1', [event.id, statusMessage.message_id]);
+      await pool.query('UPDATE honey_star_events SET status_message_id=$2, last_status_at=NOW() WHERE id=$1', [event.id, statusMessage.message_id]);
     }
   }
 }
@@ -130,7 +131,8 @@ export function registerStarBattle(bot) {
       '\nУчастник перебивает текущего лидера обычным сообщением в чате. Повторные сообщения лидера подряд не продлевают таймер. Когда другой участник перебивает лидера, таймер сбрасывается на полный интервал. Если за это время никто не перебьёт лидера, ивент завершится.\n\n' +
       '💡 Полностью бесплатный режим: Stars и платные сообщения не требуются.',
       { parse_mode: 'HTML', ...Markup.inlineKeyboard([
-        [Markup.button.callback('✅ Запустить Free Infinity', 'starbattle:confirm:' + id)],
+        [Markup.button.callback('🛡 Включить Safe Mode (60 сек)', 'starbattle:safe:' + id)],
+        [Markup.button.callback('⚡ Обычный режим (20 сек)', 'starbattle:normal:' + id)],
         [Markup.button.callback('✖ Отмена', 'starbattle:cancel:' + id)]
       ]) }
     );
@@ -162,7 +164,8 @@ export function registerStarBattle(bot) {
       '\\nКаждое новое платное сообщение Stars от участника сбрасывает таймер на полный указанный интервал. Если в течение интервала никто не отправит новое платное сообщение, ивент завершится.\\n\\n' +
       'Перед запуском включи платные сообщения Stars в настройках группы и подтверди это кнопкой. Участие добровольное; приз должен быть символическим, без денежной или материальной стоимости.',
       { parse_mode: 'HTML', ...Markup.inlineKeyboard([
-        [Markup.button.callback('✅ Подтверждаю — запустить Infinity', 'starbattle:confirm:' + id)],
+        [Markup.button.callback('🛡 Включить Safe Mode (60 сек)', 'starbattle:safe:' + id)],
+        [Markup.button.callback('⚡ Обычный режим (20 сек)', 'starbattle:normal:' + id)],
         [Markup.button.callback('✖ Отмена', 'starbattle:cancel:' + id)]
       ]) }
     );
@@ -205,14 +208,15 @@ export function registerStarBattle(bot) {
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
-          [Markup.button.callback('✅ Подтверждаю, платные сообщения включены — начать', 'starbattle:confirm:' + id)],
+          [Markup.button.callback('🛡 Safe Mode — статус раз в 60 сек', 'starbattle:safe:' + id)],
+          [Markup.button.callback('⚡ Обычный режим — раз в 20 сек', 'starbattle:normal:' + id)],
           [Markup.button.callback('✖ Отмена', 'starbattle:cancel:' + id)]
         ])
       }
     );
   });
 
-  bot.action(/^starbattle:(confirm|cancel):(\d+)$/, async (ctx) => {
+  bot.action(/^starbattle:(safe|normal|cancel):(\d+)$/, async (ctx) => {
     const action = ctx.match[1];
     const id = ctx.match[2];
     if (!isProjectOwner(ctx.from?.id)) return ctx.answerCbQuery('Только владелец или подвладелец может подтвердить запуск.', { show_alert: true });
@@ -227,13 +231,14 @@ export function registerStarBattle(bot) {
       return;
     }
 
+    const safeMode = action === 'safe';
     const started = await pool.query(
-      "UPDATE honey_star_events SET status='active', scheduled_end_at=CASE WHEN is_infinity THEN NULL ELSE NOW() + duration_seconds * INTERVAL '1 second' END, ends_at=NOW() + (duration_seconds - CASE WHEN is_infinity THEN 0 ELSE $3 END) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at, prize_text, is_infinity, is_free",
-      [id, ctx.chat.id, Math.floor(Math.random() * 59) + 1]
+      "UPDATE honey_star_events SET status='active', safe_mode=$3, last_status_at=NOW(), scheduled_end_at=CASE WHEN is_infinity THEN NULL ELSE NOW() + duration_seconds * INTERVAL '1 second' END, ends_at=NOW() + (duration_seconds - CASE WHEN is_infinity THEN 0 ELSE $4 END) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at, prize_text, is_infinity, is_free, safe_mode",
+      [id, ctx.chat.id, safeMode, Math.floor(Math.random() * 59) + 1]
     );
     if (!started.rowCount) return ctx.answerCbQuery('Ивент уже подтверждён или отменён.', { show_alert: true });
     await ctx.answerCbQuery('Star Battle запущен!');
-    await ctx.telegram.sendMessage(ctx.chat.id, '⭐ <b>STAR BATTLE ЗАПУЩЕН</b>\nНачальное сообщение не будет редактироваться. Статусы будут приходить отдельными сообщениями каждые 20 секунд.', { parse_mode: 'HTML' });
+    await ctx.telegram.sendMessage(ctx.chat.id, '⭐ <b>STAR BATTLE ЗАПУЩЕН</b>\n' + (safeMode ? '🛡 Safe Mode включён: статус раз в 60 секунд.' : '⚡ Обычный режим: статус раз в 20 секунд.'), { parse_mode: 'HTML' });
     const statusMessage = await ctx.telegram.sendMessage(
       ctx.chat.id,
       renderEventCard({
@@ -243,6 +248,7 @@ export function registerStarBattle(bot) {
         prize_text: started.rows[0].prize_text,
         is_infinity: started.rows[0].is_infinity,
         is_free: started.rows[0].is_free,
+        safe_mode: started.rows[0].safe_mode,
         ranking: []
       }),
       {
@@ -262,7 +268,7 @@ export function registerStarBattle(bot) {
       return ctx.answerCbQuery('Эта панель не относится к подключённой группе.');
     }
     const r = await pool.query(
-      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id, prize_text, is_infinity, is_free FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id, prize_text, is_infinity, is_free, safe_mode FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount || r.rows[0].status !== 'active') {
@@ -284,7 +290,7 @@ export function registerStarBattle(bot) {
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
-      'Время: 1m–24h. Приз — только символический. Free Infinity: перебив обычным сообщением, без Stars; каждый новый участник сбрасывает таймер. Платный Infinity: таймер сбрасывается после нового платного сообщения. Статусы отправляются отдельными сообщениями каждые 20 секунд.',
+      'Время: 1m–24h. Перед каждым запуском выбирается Safe Mode (статус раз в 60 секунд) или обычный режим (раз в 20 секунд). Free Infinity: перебив обычным сообщением, без Stars; каждый новый участник сбрасывает таймер. Платный Infinity: таймер сбрасывается после нового платного сообщения.',
       { parse_mode: 'HTML' }
     );
   });
@@ -293,7 +299,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return;
     const r = await pool.query(
-      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity, is_free FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity, is_free, safe_mode FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount) return ctx.reply('Star Battle ещё не запускался.');
