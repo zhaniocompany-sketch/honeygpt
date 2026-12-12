@@ -37,7 +37,8 @@ function renderEventCard(event, finished = false) {
   const elapsed = Math.max(0, duration - remaining);
   const progress = Math.min(10, Math.max(0, Math.floor((elapsed / duration) * 10)));
   const bar = '▰'.repeat(progress) + '▱'.repeat(10 - progress);
-  const state = finished ? '🏁 ЗАВЕРШЁН' : '🟢 АКТИВЕН';
+  const inFinalMinute = !finished && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
+  const state = finished ? '🏁 ЗАВЕРШЁН' : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН');
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
   return '⭐ <b>STAR BATTLE</b>\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
@@ -51,7 +52,7 @@ function renderEventCard(event, finished = false) {
 
 async function refreshActiveStatuses(bot) {
   const result = await pool.query(
-    "SELECT id, chat_id, duration_seconds, ends_at, ranking, status_message_id FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
+    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
   );
   for (const event of result.rows) {
     if (!event.status_message_id) continue;
@@ -66,6 +67,19 @@ async function refreshActiveStatuses(bot) {
         console.error('[star battle status edit]', error.description || error.message);
       }
     });
+  }
+}
+
+async function notifyFinalMinute(bot) {
+  const result = await pool.query(
+    "UPDATE honey_star_events SET final_minute_notified_at=NOW() WHERE status='active' AND final_minute_notified_at IS NULL AND scheduled_end_at <= NOW() + INTERVAL '60 seconds' AND ends_at > NOW() RETURNING chat_id"
+  );
+  for (const event of result.rows) {
+    await bot.telegram.sendMessage(
+      event.chat_id,
+      '⚡ <b>НАЧАЛАСЬ ФИНАЛЬНАЯ МИНУТА STAR BATTLE!</b>\n\nСобытие завершится в случайный момент в течение этой минуты. После автоматического завершения рейтинг сразу фиксируется, а бот публикует итоговый ТОП-3.',
+      { parse_mode: 'HTML' }
+    ).catch((error) => console.error('[star battle final minute notice]', error.description || error.message));
   }
 }
 
@@ -116,7 +130,7 @@ export function registerStarBattle(bot) {
       'Длительность: <b>' + durationLabel(duration) + '</b>\n\n' +
       'Перед запуском включи платные сообщения Stars в настройках группы. Затем нажми подтверждение ниже.\n' +
       '<i>Бот не может самостоятельно проверить переключатель настроек — он принимает твоё подтверждение. Рейтинг обновляется только по сообщениям, в которых Telegram передал paid_star_count.</i>\n\n' +
-      'Участие добровольное. Не отправляйте платные сообщения ради давления или обещанных денежных призов.',
+      '⚡ В последнюю минуту событие завершится в случайный момент. Это правило объявляется до запуска; после завершения рейтинг фиксируется автоматически.\n\nУчастие добровольное. Не отправляйте платные сообщения под давлением.',
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
@@ -142,9 +156,10 @@ export function registerStarBattle(bot) {
       return;
     }
 
+    const randomCutoffSeconds = Math.floor(Math.random() * 59) + 1;
     const started = await pool.query(
-      "UPDATE honey_star_events SET status='active', ends_at=NOW() + duration_seconds * INTERVAL '1 second' WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at",
-      [id, ctx.chat.id]
+      "UPDATE honey_star_events SET status='active', scheduled_end_at=NOW() + duration_seconds * INTERVAL '1 second', ends_at=NOW() + (duration_seconds - $3) * INTERVAL '1 second', final_minute_notified_at=NULL WHERE id=$1 AND chat_id=$2 AND status='pending' RETURNING duration_seconds, ends_at, scheduled_end_at",
+      [id, ctx.chat.id, randomCutoffSeconds]
     );
     if (!started.rowCount) return ctx.answerCbQuery('Ивент уже подтверждён или отменён.', { show_alert: true });
     await ctx.answerCbQuery('Star Battle запущен!');
@@ -157,6 +172,7 @@ export function registerStarBattle(bot) {
       renderEventCard({
         duration_seconds: started.rows[0].duration_seconds,
         ends_at: started.rows[0].ends_at,
+        scheduled_end_at: started.rows[0].scheduled_end_at,
         ranking: []
       }),
       {
@@ -176,7 +192,7 @@ export function registerStarBattle(bot) {
       return ctx.answerCbQuery('Эта панель не относится к подключённой группе.');
     }
     const r = await pool.query(
-      "SELECT duration_seconds, ends_at, ranking, status, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount || r.rows[0].status !== 'active') {
@@ -196,7 +212,7 @@ export function registerStarBattle(bot) {
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
-      'Время: 1m–24h. Панель статуса редактируется автоматически каждые 20 секунд — бот не отправляет новое сообщение при каждом обновлении.',
+      'Время: 1m–24h. В последнюю минуту событие завершается в случайный момент по заранее объявленному правилу. Панель статуса обновляется каждые 20 секунд.',
       { parse_mode: 'HTML' }
     );
   });
@@ -205,7 +221,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return;
     const r = await pool.query(
-      "SELECT status, duration_seconds, ends_at, ranking, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount) return ctx.reply('Star Battle ещё не запускался.');
@@ -293,6 +309,7 @@ export function registerStarBattle(bot) {
 
   const timer = setInterval(async () => {
     try {
+      await notifyFinalMinute(bot);
       await finishExpired(bot);
       await refreshActiveStatuses(bot);
     } catch (error) {
