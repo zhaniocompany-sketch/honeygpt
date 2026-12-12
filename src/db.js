@@ -123,6 +123,8 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
     ALTER TABLE honey_star_events ADD COLUMN IF NOT EXISTS status_message_id BIGINT;
+    ALTER TABLE honey_star_events ADD COLUMN IF NOT EXISTS scheduled_end_at TIMESTAMPTZ;
+    ALTER TABLE honey_star_events ADD COLUMN IF NOT EXISTS final_minute_notified_at TIMESTAMPTZ;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_one_open_star_event
       ON honey_star_events (chat_id) WHERE status IN ('pending', 'active');
     CREATE TABLE IF NOT EXISTS honey_star_event_messages (
