@@ -60,7 +60,7 @@ bot.on('text', async (ctx, next) => {
   }
 
   // Формат: «Хоней, Дима хороший?» / «Honey, это правда?»
-  const addressed = /^\\s*(?:хоней|хани|honey)\\s*[,!:—-]\\s*(.+)$/i.exec(text);
+  const addressed = /^\s*(?:хоней|хани|honey)\s*[,!:—-]\s*(.+)$/i.exec(text);
   if (!addressed) return next();
 
   const question = addressed[1].trim();
