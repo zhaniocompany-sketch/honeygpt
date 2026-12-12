@@ -19,7 +19,9 @@ export const config = {
   databaseUrl: required('DATABASE_URL'),
   ownerId: positiveInteger('OWNER_ID'),
   coOwnerId: positiveInteger('CO_OWNER_ID'),
-  databaseSsl: (process.env.DATABASE_SSL ?? 'false').toLowerCase() === 'true'
+  databaseSsl: (process.env.DATABASE_SSL ?? 'false').toLowerCase() === 'true',
+  hfToken: process.env.HF_TOKEN?.trim() || '',
+  hfModel: process.env.HF_MODEL?.trim() || 'deepseek-ai/DeepSeek-V4.1-Flash:cheapest'
 };
 
 if (config.ownerId === config.coOwnerId) {
