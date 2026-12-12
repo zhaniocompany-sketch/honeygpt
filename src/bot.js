@@ -38,6 +38,44 @@ bot.on('message', async (ctx, next) => {
   return next();
 });
 
+// Игровой оракул: отвечает только когда участника явно спрашивают через «Хоней».
+const honeyAnswers = [
+  '✅ Да.',
+  '❌ Нет.',
+  '🤏 Частично.',
+  '🤔 Не уверен.',
+  '🟡 Скорее да, но есть нюансы.',
+  '🔵 Скорее нет.',
+  '🍯 Хоней пока воздерживается от ответа.',
+  '🎲 Мой медовый прогноз — возможно!'
+];
+const honeyQuestionCooldowns = new Map();
+
+bot.on('text', async (ctx, next) => {
+  const message = ctx.message;
+  const text = message?.text || '';
+  if (!['group', 'supergroup'].includes(ctx.chat?.type) ||
+      !ctx.from || ctx.from.is_bot || text.startsWith('/')) {
+    return next();
+  }
+
+  // Формат: «Хоней, Дима хороший?» / «Honey, это правда?»
+  const addressed = /^\\s*(?:хоней|хани|honey)\\s*[,!:—-]\\s*(.+)$/i.exec(text);
+  if (!addressed) return next();
+
+  const question = addressed[1].trim();
+  if (!question || question.length < 3 || !/[?？]$/.test(question)) return next();
+
+  const key = String(ctx.chat.id);
+  const now = Date.now();
+  const last = honeyQuestionCooldowns.get(key) || 0;
+  if (now - last < 2500) return;
+  honeyQuestionCooldowns.set(key, now);
+
+  const answer = honeyAnswers[Math.floor(Math.random() * honeyAnswers.length)];
+  await ctx.reply(answer, { reply_parameters: { message_id: message.message_id } });
+});
+
 function isGroup(ctx) {
   return ['group', 'supergroup'].includes(ctx.chat?.type);
 }
