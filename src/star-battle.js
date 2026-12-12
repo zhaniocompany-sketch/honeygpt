@@ -20,6 +20,10 @@ function durationLabel(seconds) {
   return [h ? h + ' ч' : '', m ? m + ' мин' : '', s ? s + ' сек' : ''].filter(Boolean).join(' ');
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function mention(user) {
   const name = String(user.first_name || user.username || 'Участник').replace(/[<>]/g, '');
   return user.username ? '@' + user.username : '<a href="tg://user?id=' + user.id + '">' + name + '</a>';
@@ -40,7 +44,8 @@ function renderEventCard(event, finished = false) {
   const inFinalMinute = !finished && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
   const state = finished ? '🏁 ЗАВЕРШЁН' : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН');
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
-  return '⭐ <b>STAR BATTLE</b>\n' +
+  const prizeLine = event.prize_text ? '🎁 <b>Приз:</b> ' + escapeHtml(event.prize_text) + '\n' : '';
+  return '⭐ <b>STAR BATTLE</b>\n' + prizeLine +
     '━━━━━━━━━━━━━━━━━━\n' +
     state + '\n' +
     '⏳ Осталось: <b>' + durationLabel(remaining) + '</b>\n' +
@@ -52,21 +57,20 @@ function renderEventCard(event, finished = false) {
 
 async function refreshActiveStatuses(bot) {
   const result = await pool.query(
-    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
+    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
   );
   for (const event of result.rows) {
-    if (!event.status_message_id) continue;
-    await bot.telegram.editMessageText(
+    const statusMessage = await bot.telegram.sendMessage(
       event.chat_id,
-      Number(event.status_message_id),
-      undefined,
       renderEventCard(event),
-      { parse_mode: 'HTML' }
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard([[Markup.button.callback('🔄 Обновить сейчас', 'starbattle:refresh')]]) }
     ).catch((error) => {
-      if (!String(error.description || error.message).includes('message is not modified')) {
-        console.error('[star battle status edit]', error.description || error.message);
-      }
+      console.error('[star battle status send]', error.description || error.message);
+      return null;
     });
+    if (statusMessage) {
+      await pool.query('UPDATE honey_star_events SET status_message_id=$2 WHERE id=$1', [event.id, statusMessage.message_id]);
+    }
   }
 }
 
@@ -85,21 +89,15 @@ async function notifyFinalMinute(bot) {
 
 async function finishExpired(bot) {
   const result = await pool.query(
-    "UPDATE honey_star_events SET status='finished' WHERE status='active' AND ends_at <= NOW() RETURNING id, chat_id, ranking, duration_seconds, ends_at, status_message_id"
+    "UPDATE honey_star_events SET status='finished' WHERE status='active' AND ends_at <= NOW() RETURNING id, chat_id, ranking, duration_seconds, ends_at, status_message_id, prize_text"
   );
   for (const event of result.rows) {
     const ranking = Array.isArray(event.ranking) ? event.ranking : [];
     const finalText = '🏁 <b>STAR BATTLE ЗАВЕРШЁН!</b>\n\n' +
+      (event.prize_text ? '🎁 <b>Приз:</b> ' + escapeHtml(event.prize_text) + '\n\n' : '') +
       (ranking.length ? '🏆 Итоговый топ-3:\n' + formatRank(ranking) : 'В этот раз данных для рейтинга нет.') +
-      '\n\nСпасибо за участие. Не нужно тратить деньги ради рейтинга.';
-    if (event.status_message_id) {
-      await bot.telegram.editMessageText(
-        event.chat_id, Number(event.status_message_id), undefined, finalText,
-        { parse_mode: 'HTML' }
-      ).catch(() => {});
-    } else {
-      await bot.telegram.sendMessage(event.chat_id, finalText, { parse_mode: 'HTML' }).catch(() => {});
-    }
+      '\n\nИтоги зафиксированы автоматически.';
+    await bot.telegram.sendMessage(event.chat_id, finalText, { parse_mode: 'HTML' }).catch(() => {});
   }
 }
 
@@ -110,9 +108,13 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return ctx.reply('Это не подключённая группа HoneyBot.');
 
-    const args = ctx.message.text.trim().split(/\s+/);
-    const duration = parseDuration(args[1]);
-    if (!duration) return ctx.reply('Использование: /starbattle 5m\nДлительность: от 1 минуты до 24 часов. Примеры: 5m, 30m, 2h.');
+    const commandMatch = /^\/starbattle(?:@\w+)?\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(ctx.message.text.trim());
+    const duration = parseDuration(commandMatch?.[1]);
+    const prizeText = (commandMatch?.[2] || '').replace(/^приз\s*:\s*/i, '').trim().slice(0, 200);
+    if (!duration) return ctx.reply('Использование: /starbattle 5m Приз: звание победителя\nДлительность: от 1 минуты до 24 часов.');
+    if (prizeText && /(?:сом|руб|доллар|usd|kgs|денег|деньги|₽|\$|€)/i.test(prizeText)) {
+      return ctx.reply('Для этого Stars-ивента можно указать только символический приз без денежной или материальной стоимости.');
+    }
 
     const existing = await pool.query(
       "SELECT id FROM honey_star_events WHERE chat_id=$1 AND status IN ('pending','active')",
@@ -121,16 +123,18 @@ export function registerStarBattle(bot) {
     if (existing.rowCount) return ctx.reply('Уже есть подготовленный или активный Star Battle. Сначала заверши его командой /starbattle_stop.');
 
     const created = await pool.query(
-      "INSERT INTO honey_star_events (chat_id,status,duration_seconds,created_by) VALUES ($1,'pending',$2,$3) RETURNING id",
-      [ctx.chat.id, duration, ctx.from.id]
+      "INSERT INTO honey_star_events (chat_id,status,duration_seconds,created_by,prize_text) VALUES ($1,'pending',$2,$3,$4) RETURNING id",
+      [ctx.chat.id, duration, ctx.from.id, prizeText || null]
     );
     const id = created.rows[0].id;
     await ctx.reply(
       '⭐ <b>ПОДГОТОВКА STAR BATTLE</b>\n\n' +
-      'Длительность: <b>' + durationLabel(duration) + '</b>\n\n' +
+      'Длительность: <b>' + durationLabel(duration) + '</b>\n' +
+      (prizeText ? '🎁 Приз: <b>' + escapeHtml(prizeText) + '</b>\n' : '') + '\n' +
       'Перед запуском включи платные сообщения Stars в настройках группы. Затем нажми подтверждение ниже.\n' +
       '<i>Бот не может самостоятельно проверить переключатель настроек — он принимает твоё подтверждение. Рейтинг обновляется только по сообщениям, в которых Telegram передал paid_star_count.</i>\n\n' +
-      '⚡ В последнюю минуту событие завершится в случайный момент. Это правило объявляется до запуска; после завершения рейтинг фиксируется автоматически.\n\nУчастие добровольное. Не отправляйте платные сообщения под давлением.',
+      '⚡ В последнюю минуту событие завершится в случайный момент. Это правило объявляется до запуска; после завершения рейтинг фиксируется автоматически.\n' +
+      '<i>Приз — только символический, без денежной или материальной стоимости.</i>\n\nУчастие добровольное. Не отправляйте платные сообщения под давлением.',
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
@@ -163,16 +167,14 @@ export function registerStarBattle(bot) {
     );
     if (!started.rowCount) return ctx.answerCbQuery('Ивент уже подтверждён или отменён.', { show_alert: true });
     await ctx.answerCbQuery('Star Battle запущен!');
-    await ctx.editMessageText(
-      '⭐ <b>STAR BATTLE ЗАПУЩЕН</b>\n\nПанель статуса создаётся…',
-      { parse_mode: 'HTML' }
-    );
+    await ctx.telegram.sendMessage(ctx.chat.id, '⭐ <b>STAR BATTLE ЗАПУЩЕН</b>\nНачальное сообщение не будет редактироваться. Статусы будут приходить отдельными сообщениями каждые 20 секунд.', { parse_mode: 'HTML' });
     const statusMessage = await ctx.telegram.sendMessage(
       ctx.chat.id,
       renderEventCard({
         duration_seconds: started.rows[0].duration_seconds,
         ends_at: started.rows[0].ends_at,
         scheduled_end_at: started.rows[0].scheduled_end_at,
+        prize_text: prizeText,
         ranking: []
       }),
       {
@@ -192,7 +194,7 @@ export function registerStarBattle(bot) {
       return ctx.answerCbQuery('Эта панель не относится к подключённой группе.');
     }
     const r = await pool.query(
-      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT duration_seconds, ends_at, scheduled_end_at, ranking, status, status_message_id, prize_text FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount || r.rows[0].status !== 'active') {
@@ -208,11 +210,11 @@ export function registerStarBattle(bot) {
   bot.command('starbattle_help', async (ctx) => {
     await ctx.reply(
       '⭐ <b>STAR BATTLE — команды</b>\n\n' +
-      '/starbattle 10m — создать ивент\n' +
+      '/starbattle 10m Приз: звание победителя — создать ивент\n' +
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
-      'Время: 1m–24h. В последнюю минуту событие завершается в случайный момент по заранее объявленному правилу. Панель статуса обновляется каждые 20 секунд.',
+      'Время: 1m–24h. Приз указывается после длительности и может быть только символическим. Каждый статус отправляется новым сообщением каждые 20 секунд, старые сообщения не редактируются.',
       { parse_mode: 'HTML' }
     );
   });
@@ -221,7 +223,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return;
     const r = await pool.query(
-      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
+      "SELECT status, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text FROM honey_star_events WHERE chat_id=$1 ORDER BY id DESC LIMIT 1",
       [ctx.chat.id]
     );
     if (!r.rowCount) return ctx.reply('Star Battle ещё не запускался.');
@@ -243,12 +245,6 @@ export function registerStarBattle(bot) {
     if (!r.rowCount) return ctx.reply('Нет активного Star Battle.');
     const event = r.rows[0];
     const finalText = '🏁 <b>STAR BATTLE ОСТАНОВЛЕН</b>\n\n' + formatRank(event.ranking || []);
-    if (event.status_message_id) {
-      await ctx.telegram.editMessageText(
-        event.chat_id, Number(event.status_message_id), undefined, finalText,
-        { parse_mode: 'HTML' }
-      ).catch(() => {});
-    }
     await ctx.reply(finalText, { parse_mode: 'HTML' });
   });
 
