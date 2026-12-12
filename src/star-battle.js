@@ -6,7 +6,7 @@ const MIN_SECONDS = 60;
 const MAX_SECONDS = 86400;
 
 function parseDuration(raw) {
-  const match = /^(\\d+)(s|m|h)$/i.exec(raw || '');
+  const match = /^(\d+)(s|m|h)$/i.exec(raw || '');
   if (!match) return null;
   const amount = Number(match[1]);
   const seconds = amount * ({ s: 1, m: 60, h: 3600 }[match[2].toLowerCase()]);
@@ -54,7 +54,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return ctx.reply('Это не подключённая группа HoneyBot.');
 
-    const args = ctx.message.text.trim().split(/\\s+/);
+    const args = ctx.message.text.trim().split(/\s+/);
     const duration = parseDuration(args[1]);
     if (!duration) return ctx.reply('Использование: /starbattle 5m\nДлительность: от 1 минуты до 24 часов. Примеры: 5m, 30m, 2h.');
 
@@ -85,7 +85,7 @@ export function registerStarBattle(bot) {
     );
   });
 
-  bot.action(/^starbattle:(confirm|cancel):(\\d+)$/, async (ctx) => {
+  bot.action(/^starbattle:(confirm|cancel):(\d+)$/, async (ctx) => {
     const action = ctx.match[1];
     const id = ctx.match[2];
     if (!isProjectOwner(ctx.from?.id)) return ctx.answerCbQuery('Только владелец или подвладелец может подтвердить запуск.', { show_alert: true });
