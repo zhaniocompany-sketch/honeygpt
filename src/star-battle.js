@@ -307,14 +307,18 @@ export function registerStarBattle(bot) {
     return next();
   });
 
+  let lastStatusRefresh = 0;
   const timer = setInterval(async () => {
     try {
       await notifyFinalMinute(bot);
       await finishExpired(bot);
-      await refreshActiveStatuses(bot);
+      if (Date.now() - lastStatusRefresh >= 20000) {
+        lastStatusRefresh = Date.now();
+        await refreshActiveStatuses(bot);
+      }
     } catch (error) {
       console.error('[star battle timer]', error.message);
     }
-  }, 20000);
+  }, 1000);
   timer.unref?.();
 }
