@@ -111,6 +111,25 @@ export async function initDatabase() {
       ON group_members (chat_id, message_count DESC);
     CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (user_id);
     CREATE INDEX IF NOT EXISTS idx_modlogs_created ON moderation_logs (created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS honey_star_events (
+      id BIGSERIAL PRIMARY KEY,
+      chat_id BIGINT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'finished', 'cancelled')),
+      duration_seconds INTEGER NOT NULL CHECK (duration_seconds BETWEEN 60 AND 86400),
+      ends_at TIMESTAMPTZ,
+      ranking JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_by BIGINT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_one_open_star_event
+      ON honey_star_events (chat_id) WHERE status IN ('pending', 'active');
+    CREATE TABLE IF NOT EXISTS honey_star_event_messages (
+      chat_id BIGINT NOT NULL,
+      message_id BIGINT NOT NULL,
+      event_id BIGINT NOT NULL REFERENCES honey_star_events(id) ON DELETE CASCADE,
+      PRIMARY KEY (chat_id, message_id)
+    );
   `);
 }
 
