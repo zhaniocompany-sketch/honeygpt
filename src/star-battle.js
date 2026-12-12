@@ -59,7 +59,7 @@ function renderEventCard(event, finished = false) {
 
 async function refreshActiveStatuses(bot) {
   const result = await pool.query(
-    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
+    "SELECT id, chat_id, duration_seconds, ends_at, scheduled_end_at, ranking, status_message_id, prize_text, is_infinity FROM honey_star_events WHERE status='active' AND ends_at > NOW()"
   );
   for (const event of result.rows) {
     const statusMessage = await bot.telegram.sendMessage(
@@ -111,7 +111,7 @@ export function registerStarBattle(bot) {
     const bound = await getBoundGroup();
     if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return ctx.reply('Это не подключённая группа HoneyBot.');
 
-    const commandMatch = /^\\/startstarbattleinfinity(?:@\\w+)?\\s+(\\S+)(?:\\s+([\\s\\S]*))?$/i.exec(ctx.message.text.trim());
+    const commandMatch = /^\/startstarbattleinfinity(?:@\w+)?\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(ctx.message.text.trim());
     const duration = parseDuration(commandMatch?.[1]);
     const prizeText = (commandMatch?.[2] || '').replace(/^приз\\s*:\\s*/i, '').trim().slice(0, 200);
     if (!duration) return ctx.reply('Использование: /startstarbattleinfinity 5m Приз: символический титул\\nДлительность: от 1 минуты до 24 часов.');
