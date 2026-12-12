@@ -45,10 +45,10 @@ function renderEventCard(event, finished = false) {
   const freeMode = Boolean(event.is_free);
   const safeMode = Boolean(event.safe_mode);
   const inFinalMinute = !finished && !infinityMode && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
-  const state = finished ? '🏁 ЗАВЕРШЁН' : (infinityMode ? (freeMode ? '🆓 FREE INFINITY' : '🔁 INFINITY MODE') : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН'));
+  const state = finished ? '🏁 ЗАВЕРШЁН' : (infinityMode ? (freeMode ? '🆓 FREE INFINITY' : '🔁 INFINITY MODE') : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : (freeMode ? '🆓 FREE MODE' : '🟢 АКТИВЕН')));
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
   const prizeLine = event.prize_text ? '🎁 <b>Приз:</b> ' + escapeHtml(event.prize_text) + '\n' : '';
-  return (freeMode ? '🆓 <b>STAR BATTLE FREE INFINITY</b>\n' : '⭐ <b>STAR BATTLE</b>\n') + prizeLine +
+  return (freeMode ? (infinityMode ? '🆓 <b>STAR BATTLE FREE INFINITY</b>\n' : '🆓 <b>STAR BATTLE FREE</b>\n') : '⭐ <b>STAR BATTLE</b>\n') + prizeLine +
     '━━━━━━━━━━━━━━━━━━\n' +
     state + '\n' +
     '⏳ Осталось: <b>' + durationLabel(remaining) + '</b>\n' +
@@ -106,6 +106,37 @@ async function finishExpired(bot) {
 }
 
 export function registerStarBattle(bot) {
+
+  bot.command('startfreebattle', async (ctx) => {
+    if (!['group', 'supergroup'].includes(ctx.chat?.type)) return ctx.reply('Запусти команду в подключённой группе.');
+    if (!isProjectOwner(ctx.from?.id)) return ctx.reply('⛔ Команда доступна только владельцу или подвладельцу HoneyBot.');
+    const bound = await getBoundGroup();
+    if (!bound || String(bound.chat_id) !== String(ctx.chat.id)) return ctx.reply('Это не подключённая группа HoneyBot.');
+
+    const commandMatch = /^\/startfreebattle(?:@\w+)?\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(ctx.message.text.trim());
+    const duration = parseDuration(commandMatch?.[1]);
+    const prizeText = (commandMatch?.[2] || '').replace(/^приз\s*:\s*/i, '').trim().slice(0, 200);
+    if (!duration) return ctx.reply('Использование: /startfreebattle 5m Приз: титул победителя\nДлительность: от 1 минуты до 24 часов.');
+    const existing = await pool.query("SELECT id FROM honey_star_events WHERE chat_id=$1 AND status IN ('pending','active')", [ctx.chat.id]);
+    if (existing.rowCount) return ctx.reply('Уже есть подготовленный или активный Star Battle. Сначала заверши его командой /starbattle_stop.');
+    const created = await pool.query(
+      "INSERT INTO honey_star_events (chat_id,status,duration_seconds,created_by,prize_text,is_infinity,is_free) VALUES ($1,'pending',$2,$3,$4,FALSE,TRUE) RETURNING id",
+      [ctx.chat.id, duration, ctx.from.id, prizeText || null]
+    );
+    const id = created.rows[0].id;
+    await ctx.reply(
+      '🆓 <b>STAR BATTLE FREE — ПОДГОТОВКА</b>\n\n' +
+      '⏱ Длительность: <b>' + durationLabel(duration) + '</b>\n' +
+      (prizeText ? '🎁 Приз: <b>' + escapeHtml(prizeText) + '</b>\n' : '') +
+      '\nУчастники соревнуются бесплатными обычными сообщениями. Каждого участника можно засчитать один раз; новое сообщение другого участника поднимает его на первое место. Таймер фиксированный и не сбрасывается. В последнюю минуту завершение произойдёт в случайный момент.\n\n' +
+      'Stars и платные сообщения не нужны.',
+      { parse_mode: 'HTML', ...Markup.inlineKeyboard([
+        [Markup.button.callback('🛡 Safe Mode — статус раз в 60 сек', 'starbattle:safe:' + id)],
+        [Markup.button.callback('⚡ Обычный режим — статус раз в 20 сек', 'starbattle:normal:' + id)],
+        [Markup.button.callback('✖ Отмена', 'starbattle:cancel:' + id)]
+      ]) }
+    );
+  });
 
   bot.command('startfreeinfinity', async (ctx) => {
     if (!['group', 'supergroup'].includes(ctx.chat?.type)) return ctx.reply('Запусти команду в подключённой группе.');
@@ -286,11 +317,12 @@ export function registerStarBattle(bot) {
       '⭐ <b>STAR BATTLE — команды</b>\n\n' +
       '/starbattle 10m Приз: звание победителя — обычный ивент\n' +
       '/startstarbattleinfinity 5m Приз: титул — платный Infinity\n' +
+      '/startfreebattle 5m Приз: титул — обычный бесплатный ивент\n' +
       '/startfreeinfinity 5m Приз: титул — бесплатный перебив без Stars\n' +
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
-      'Время: 1m–24h. Перед каждым запуском выбирается Safe Mode (статус раз в 60 секунд) или обычный режим (раз в 20 секунд). Free Infinity: перебив обычным сообщением, без Stars; каждый новый участник сбрасывает таймер. Платный Infinity: таймер сбрасывается после нового платного сообщения.',
+      'Время: 1m–24h. Перед каждым запуском выбирается Safe Mode (статус раз в 60 секунд) или обычный режим (раз в 20 секунд). Free Battle: бесплатные сообщения, фиксированный таймер и случайное завершение в финальную минуту. Free Infinity: перебив обычным сообщением, без Stars; каждый новый участник сбрасывает таймер. Платный Infinity: таймер сбрасывается после нового платного сообщения.',
       { parse_mode: 'HTML' }
     );
   });
