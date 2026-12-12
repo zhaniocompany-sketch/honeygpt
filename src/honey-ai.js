@@ -1,6 +1,5 @@
 import { config } from './config.js';
 
-const API_URL = 'https://router.huggingface.co/v1/chat/completions';
 const MAX_HISTORY_MESSAGES = 10;
 const COOLDOWN_MS = 6000;
 const REQUEST_TIMEOUT_MS = 45000;
@@ -31,6 +30,13 @@ function pruneMaps() {
   }
 }
 
+function getChatCompletionsUrl(baseUrl) {
+  const normalized = baseUrl.replace(/\/+$/, '');
+  return normalized.endsWith('/chat/completions')
+    ? normalized
+    : `${normalized}/chat/completions`;
+}
+
 export function resetHoneyAI(chatId, userId) {
   const key = keyFor(chatId, userId);
   histories.delete(key);
@@ -38,8 +44,14 @@ export function resetHoneyAI(chatId, userId) {
 }
 
 export async function askHoneyAI({ chatId, userId, userName, prompt }) {
-  if (!config.hfToken) {
-    const error = new Error('HF_TOKEN is not configured');
+  if (!config.aiBaseUrl || !config.aiModel) {
+    const error = new Error('AI provider is not configured');
+    error.code = 'NOT_CONFIGURED';
+    throw error;
+  }
+
+  if (config.aiRequiresKey && !config.aiApiKey) {
+    const error = new Error('AI_API_KEY is not configured');
     error.code = 'NOT_CONFIGURED';
     throw error;
   }
@@ -66,14 +78,14 @@ export async function askHoneyAI({ chatId, userId, userName, prompt }) {
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(API_URL, {
+    const headers = { 'Content-Type': 'application/json' };
+    if (config.aiApiKey) headers.Authorization = `Bearer ${config.aiApiKey}`;
+
+    const response = await fetch(getChatCompletionsUrl(config.aiBaseUrl), {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${config.hfToken}`,
-        'Content-Type': 'application/json'
-      },
+      headers,
       body: JSON.stringify({
-        model: config.hfModel,
+        model: config.aiModel,
         messages,
         max_tokens: 350,
         temperature: 0.8,
@@ -84,8 +96,9 @@ export async function askHoneyAI({ chatId, userId, userName, prompt }) {
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      console.error('[honey ai provider]', response.status, data?.error || data?.message || 'request failed');
-      const error = new Error('Inference provider request failed');
+      const providerMessage = data?.error?.message || data?.error || data?.message || 'request failed';
+      console.error('[honey ai provider]', response.status, providerMessage);
+      const error = new Error('AI provider request failed');
       error.code = response.status === 429 ? 'RATE_LIMIT' : 'PROVIDER_ERROR';
       throw error;
     }
