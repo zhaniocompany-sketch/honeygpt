@@ -81,7 +81,7 @@ bot.on('text', async (ctx, next) => {
     const messageText = error.code === 'RATE_LIMIT'
       ? '🍯 Эй, не торопись! Дай мне несколько секунд подумать.'
       : error.code === 'NOT_CONFIGURED'
-        ? '🍯 Мой ИИ пока не подключён. Администратор должен добавить HF_TOKEN в Environment.'
+        ? '🍯 Мой ИИ пока не подключён. Администратор должен настроить AI_BASE_URL, AI_MODEL и ключ AI_API_KEY в Environment.'
         : '🍯 Упс… я сейчас не могу ответить. Попробуй немного позже.';
     await ctx.reply(messageText, {
       reply_parameters: { message_id: message.message_id }
