@@ -48,7 +48,7 @@ bot.on('text', async (ctx, next) => {
     return next();
   }
 
-  const command = /^!хоней(?:\\s+([\\s\\S]*))?$/i.exec(text.trim());
+  const command = /^!хоней(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!command) return next();
 
   const prompt = (command[1] || '').trim();
@@ -222,6 +222,7 @@ bot.command('help', async (ctx) => {
 
 ОБЩИЕ
 /help — список команд
+!хоней [текст] — спросить ИИ Хоней
 /panel — панель управления
 /id — ваши ID
 /stats — статистика группы
