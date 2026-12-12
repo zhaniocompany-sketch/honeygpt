@@ -175,8 +175,16 @@ export function registerStarBattle(bot) {
       await client.query('UPDATE honey_star_events SET ranking=$2::jsonb WHERE id=$1', [event.id, JSON.stringify(nextRanking)]);
       await client.query('COMMIT');
 
-      const label = wasLeader ? 'удерживает лидерство' : previous.some((u) => Number(u.id) === Number(msg.from.id)) ? 'возвращается на первое место' : 'выходит на первое место';
-      await ctx.reply('⭐ ' + nextRanking[0].name + ' ' + label + '!\n\n' + formatRank(nextRanking), { parse_mode: 'HTML' });
+      const currentPlace = nextRanking.findIndex((u) => Number(u.id) === Number(msg.from.id)) + 1;
+      // Only announce the sender's result when they are actually in the top three.
+      if (currentPlace >= 1 && currentPlace <= 3) {
+        const placeLabel = ['первое', 'второе', 'третье'][currentPlace - 1];
+        await ctx.reply(
+          '⭐ ' + mention(msg.from) + ', после твоего платного сообщения ты занимаешь ' +
+          placeLabel + ' место в Star Battle! ' + ['🥇', '🥈', '🥉'][currentPlace - 1],
+          { parse_mode: 'HTML' }
+        );
+      }
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       console.error('[star battle message]', error);
