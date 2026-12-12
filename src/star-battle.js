@@ -41,16 +41,17 @@ function renderEventCard(event, finished = false) {
   const elapsed = Math.max(0, duration - remaining);
   const progress = Math.min(10, Math.max(0, Math.floor((elapsed / duration) * 10)));
   const bar = '▰'.repeat(progress) + '▱'.repeat(10 - progress);
-  const infinityMode = Boolean(event.is_infinity);\n  const freeMode = Boolean(event.is_free);
+  const infinityMode = Boolean(event.is_infinity);
+  const freeMode = Boolean(event.is_free);
   const inFinalMinute = !finished && !infinityMode && event.scheduled_end_at && new Date(event.scheduled_end_at).getTime() - Date.now() <= 60000;
   const state = finished ? '🏁 ЗАВЕРШЁН' : (infinityMode ? (freeMode ? '🆓 FREE INFINITY' : '🔁 INFINITY MODE') : (inFinalMinute ? '⚡ ФИНАЛЬНАЯ МИНУТА' : '🟢 АКТИВЕН'));
   const rank = Array.isArray(event.ranking) ? event.ranking : [];
   const prizeLine = event.prize_text ? '🎁 <b>Приз:</b> ' + escapeHtml(event.prize_text) + '\n' : '';
-  return '⭐ <b>STAR BATTLE</b>\n' + prizeLine +
+  return (freeMode ? '🆓 <b>STAR BATTLE FREE INFINITY</b>\n' : '⭐ <b>STAR BATTLE</b>\n') + prizeLine +
     '━━━━━━━━━━━━━━━━━━\n' +
     state + '\n' +
     '⏳ Осталось: <b>' + durationLabel(remaining) + '</b>\n' +
-    (infinityMode ? '🔄 После каждого нового платного сообщения таймер сбрасывается на ' + durationLabel(duration) + '.\n' : '') +
+    (infinityMode ? (freeMode ? '🔄 Таймер сбрасывается после каждого успешного бесплатного перебива.\n' : '🔄 После каждого нового платного сообщения таймер сбрасывается на ' + durationLabel(duration) + '.\n') : '') +
     bar + '\n' +
     '🏆 <b>Текущий топ-3</b>\n' + formatRank(rank) + '\n' +
     '━━━━━━━━━━━━━━━━━━\n' +
@@ -103,7 +104,8 @@ async function finishExpired(bot) {
   }
 }
 
-export function registerStarBattle(bot) {\n
+export function registerStarBattle(bot) {
+
   bot.command('startfreeinfinity', async (ctx) => {
     if (!['group', 'supergroup'].includes(ctx.chat?.type)) return ctx.reply('Запусти команду в подключённой группе.');
     if (!isProjectOwner(ctx.from?.id)) return ctx.reply('⛔ Команда доступна только владельцу или подвладельцу HoneyBot.');
@@ -144,7 +146,7 @@ export function registerStarBattle(bot) {\n
 
     const commandMatch = /^\/startstarbattleinfinity(?:@\w+)?\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(ctx.message.text.trim());
     const duration = parseDuration(commandMatch?.[1]);
-    const prizeText = (commandMatch?.[2] || '').replace(/^приз\\s*:\\s*/i, '').trim().slice(0, 200);
+    const prizeText = (commandMatch?.[2] || '').replace(/^приз\s*:\s*/i, '').trim().slice(0, 200);
     if (!duration) return ctx.reply('Использование: /startstarbattleinfinity 5m Приз: символический титул\\nДлительность: от 1 минуты до 24 часов.');
     const existing = await pool.query("SELECT id FROM honey_star_events WHERE chat_id=$1 AND status IN ('pending','active')", [ctx.chat.id]);
     if (existing.rowCount) return ctx.reply('Уже есть подготовленный или активный Star Battle. Сначала заверши его командой /starbattle_stop.');
@@ -276,7 +278,8 @@ export function registerStarBattle(bot) {\n
     await ctx.reply(
       '⭐ <b>STAR BATTLE — команды</b>\n\n' +
       '/starbattle 10m Приз: звание победителя — обычный ивент\n' +
-    '/startstarbattleinfinity 5m Приз: титул — Infinity: каждое новое платное сообщение сбрасывает таймер на 5 минут\n' +
+      '/startstarbattleinfinity 5m Приз: титул — платный Infinity\n' +
+      '/startfreeinfinity 5m Приз: титул — бесплатный перебив без Stars\n' +
       '/starbattle_status — посмотреть статус\n' +
       '/starbattle_stop — остановить (владелец/совладелец)\n' +
       '/starbattle_help — помощь\n\n' +
@@ -333,6 +336,17 @@ export function registerStarBattle(bot) {\n
         return next();
       }
       const event = eventResult.rows[0];
+      const isPaidMessage = Number(msg.paid_star_count || 0) > 0;
+      const hasText = Boolean((msg.text || msg.caption || '').trim());
+      if (event.is_free ? (!hasText || isPaidMessage || (msg.text || '').startsWith('/')) : !isPaidMessage) {
+        await client.query('ROLLBACK');
+        return next();
+      }
+      const previous = Array.isArray(event.ranking) ? event.ranking : [];
+      if (event.is_free && previous[0]?.id === msg.from.id) {
+        await client.query('ROLLBACK');
+        return next();
+      }
       const inserted = await client.query(
         'INSERT INTO honey_star_event_messages (chat_id,message_id,event_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING message_id',
         [ctx.chat.id, msg.message_id, event.id]
@@ -341,8 +355,6 @@ export function registerStarBattle(bot) {\n
         await client.query('ROLLBACK');
         return next();
       }
-      const previous = Array.isArray(event.ranking) ? event.ranking : [];
-      const wasLeader = previous[0]?.id === msg.from.id;
       const nextRanking = [
         { id: msg.from.id, name: mention(msg.from), username: msg.from.username || null },
         ...previous.filter((u) => Number(u.id) !== Number(msg.from.id))
