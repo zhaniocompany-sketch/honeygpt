@@ -5,6 +5,7 @@ import {
 } from './db.js';
 import { isProjectOwner, isBotModerator, requireModerator, requireGroupOwner } from './permissions.js';
 import { registerStarBattle } from './star-battle.js';
+import { askHoneyAI, resetHoneyAI } from './honey-ai.js';
 
 const SHOP_ITEMS = {
   honey_badge: { name: 'Значок пчелы', cost: 100, description: 'Коллекционный значок', type: 'collectible', icon: '🐝' },
@@ -36,6 +37,56 @@ bot.on('message', async (ctx, next) => {
     }
   }
   return next();
+});
+
+// AI-команда !хоней: контекст хранится отдельно для каждого участника и чата.
+bot.on('text', async (ctx, next) => {
+  const message = ctx.message;
+  const text = message?.text || '';
+  if (!['group', 'supergroup'].includes(ctx.chat?.type) ||
+      !ctx.from || ctx.from.is_bot) {
+    return next();
+  }
+
+  const command = /^!хоней(?:\\s+([\\s\\S]*))?$/i.exec(text.trim());
+  if (!command) return next();
+
+  const prompt = (command[1] || '').trim();
+  if (!prompt) {
+    return ctx.reply('🍯 Напиши так: !хоней [твой вопрос]. Чтобы очистить память диалога: !хоней сброс');
+  }
+
+  if (/^(?:сброс|reset)$/i.test(prompt)) {
+    resetHoneyAI(ctx.chat.id, ctx.from.id);
+    return ctx.reply('🍯 Ладно-ладно! Я очистила нашу историю. Начнём заново.');
+  }
+
+  if (prompt.length > 1200) {
+    return ctx.reply('🍯 Слишком длинное сообщение. Максимум — 1200 символов.');
+  }
+
+  try {
+    await ctx.sendChatAction('typing');
+    const answer = await askHoneyAI({
+      chatId: ctx.chat.id,
+      userId: ctx.from.id,
+      userName: ctx.from.first_name || 'участник',
+      prompt
+    });
+    await ctx.reply(answer, {
+      reply_parameters: { message_id: message.message_id }
+    });
+  } catch (error) {
+    console.error('[honey ai]', error);
+    const messageText = error.code === 'RATE_LIMIT'
+      ? '🍯 Эй, не торопись! Дай мне несколько секунд подумать.'
+      : error.code === 'NOT_CONFIGURED'
+        ? '🍯 Мой ИИ пока не подключён. Администратор должен добавить HF_TOKEN в Environment.'
+        : '🍯 Упс… я сейчас не могу ответить. Попробуй немного позже.';
+    await ctx.reply(messageText, {
+      reply_parameters: { message_id: message.message_id }
+    });
+  }
 });
 
 // Игровой оракул: отвечает только когда участника явно спрашивают через «Хоней».
