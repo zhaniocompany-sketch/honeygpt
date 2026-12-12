@@ -4,6 +4,7 @@ import {
   pool, getBoundGroup, bindGroup, upsertMember, recordMessage
 } from './db.js';
 import { isProjectOwner, isBotModerator, requireModerator, requireGroupOwner } from './permissions.js';
+import { registerStarBattle } from './star-battle.js';
 
 const SHOP_ITEMS = {
   honey_badge: { name: 'Значок пчелы', cost: 100, description: 'Коллекционный значок', type: 'collectible', icon: '🐝' },
@@ -18,6 +19,7 @@ const SHOP_ITEMS = {
 };
 
 const bot = new Telegraf(config.botToken);
+registerStarBattle(bot);
 
 // Track every ordinary group message, including bot commands. This middleware
 // must be registered before command handlers so they cannot bypass the counter.
