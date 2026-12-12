@@ -1,0 +1,20 @@
+{
+  "name": "honeybot",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HoneyBot with interactive cosmetics store, profile customisation, economy and animated Telegram mini-games",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "check": "node --check src/config.js && node --check src/db.js && node --check src/permissions.js && node --check src/bot.js && node --check src/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "pg": "^8.13.1",
+    "telegraf": "^4.16.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

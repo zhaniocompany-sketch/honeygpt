@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: honeybot
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: CO_OWNER_ID
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: honeybot-db
+          property: connectionString
+      - key: DATABASE_SSL
+        value: "false"
+
+databases:
+  - name: honeybot-db
+    databaseName: honeybot
+    user: honeybot
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "18"
