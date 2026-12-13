@@ -5,7 +5,6 @@ import {
 } from './db.js';
 import { isProjectOwner, isBotModerator, requireModerator, requireGroupOwner } from './permissions.js';
 import { registerStarBattle } from './star-battle.js';
-import { registerDuelGames } from './duel-games.js';
 import { askHoneyAI, resetHoneyAI } from './honey-ai.js';
 
 const SHOP_ITEMS = {
@@ -22,7 +21,6 @@ const SHOP_ITEMS = {
 
 const bot = new Telegraf(config.botToken);
 registerStarBattle(bot);
-registerDuelGames(bot);
 
 // Track every ordinary group message, including bot commands. This middleware
 // must be registered before command handlers so they cannot bypass the counter.
@@ -237,17 +235,7 @@ bot.command('help', async (ctx) => {
 
 ИГРЫ
 /games — игровые команды
-/dice — бросок кубика
 /rps — камень, ножницы, бумага
-/duel — PvP-вызов участнику (rps, dice, guess)
-/guess — угадай число от 1 до 5
-/quiz — викторина
-/ttt — крестики-нолики против бота
-/cards — вытянуть карту
-/race — пчелиные гонки
-/treasure — поиск ежедневного сокровища
-/bowling • /basket • /football — анимированные игры Telegram
-/spin — анимированный бросок
 
 ЭКОНОМИКА И ПРОГРЕСС
 /daily — ежедневные 10 025 HC
@@ -307,7 +295,7 @@ bot.action('panel:balance', async (ctx) => {
 });
 bot.action('panel:games', async (ctx) => {
   await ctx.answerCbQuery();
-  await ctx.reply('🎮 ИГРОВОЙ ЦЕНТР\\n/dice • /rps • /guess • /quiz • /ttt • /cards • /race • /treasure');
+  await ctx.reply('🎮 PvP-АРЕНА\\nОтветь на сообщение участника: /rps, /dice или /guess.\\nОба игрока должны принять вызов. Победитель получает 500 HC от бота.');
 });
 bot.action('panel:economy', async (ctx) => {
   await ctx.answerCbQuery();
@@ -416,32 +404,7 @@ bot.command('top', async (ctx) => {
   await ctx.reply(`🏆 ТОП HONEYCOIN\n\n${lines.join('\n')}`);
 });
 
-bot.command('dice', async (ctx) => {
-  if (!isGroup(ctx) || !(await ensureBoundGroup(ctx))) return ctx.reply('Игра доступна в подключённой группе.');
-  await ctx.replyWithDice('🎲');
-});
-
-
 // --- HONEYBOT V2: economy, progression and mini-games ---
-const quizQuestions = [
-  { q: 'Сколько сторон у шестиугольника?', a: ['5', '6', '7'], correct: 1 },
-  { q: 'Какая планета известна как Красная планета?', a: ['Марс', 'Венера', 'Юпитер'], correct: 0 },
-  { q: 'Сколько минут в одном часе?', a: ['30', '60', '100'], correct: 1 },
-  { q: 'Как называется детёныш пчелы на стадии до взрослой особи?', a: ['Личинка', 'Щенок', 'Нимфа'], correct: 0 },
-  { q: 'Какой океан самый большой?', a: ['Индийский', 'Тихий', 'Атлантический'], correct: 1 }
-];
-const pendingQuiz = new Map();
-const tttGames = new Map();
-const gameCooldowns = new Map();
-function gameOnCooldown(chatId, userId, command, seconds = 20) {
-  const key = `${chatId}:${userId}:${command}`;
-  const last = gameCooldowns.get(key) || 0;
-  const remaining = seconds - Math.floor((Date.now() - last) / 1000);
-  if (remaining > 0) return remaining;
-  gameCooldowns.set(key, Date.now());
-  return 0;
-}
-
 async function inBoundGroup(ctx) {
   if (!isGroup(ctx) || !(await ensureBoundGroup(ctx))) {
     await ctx.reply('Эта функция доступна только в подключённой группе HoneyBot.');
@@ -478,161 +441,6 @@ async function awardXP(chatId, userId, xp) {
 bot.command('games', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
   await ctx.reply('🎮 HONEY ARCADE\n/dice — кубик\n/rps — камень, ножницы, бумага\n/guess — угадай число\n/quiz — викторина\n/duel — вызов участника: rps, dice или guess\n/ttt — крестики-нолики против бота\n/cards — карта дня\n/race — пчелиные гонки\n/treasure — ежедневное сокровище\n\nИгры бесплатные, без ставок.');
-});
-bot.command('rps', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'rps');
-  if (cooldown) return ctx.reply(`Подожди ${cooldown} сек. перед следующей игрой.`);
-  const choices = ['камень', 'ножницы', 'бумага'];
-  const aliases = { rock: 'камень', stone: 'камень', scissors: 'ножницы', paper: 'бумага' };
-  const raw = (ctx.message.text.split(/\s+/)[1] || '').toLowerCase();
-  const choice = aliases[raw] || raw;
-  if (!choices.includes(choice)) return ctx.reply('Использование: /rps камень | ножницы | бумага');
-  const botChoice = choices[Math.floor(Math.random() * choices.length)];
-  let result = 'Ничья!';
-  if (choice !== botChoice) {
-    const win = (choice === 'камень' && botChoice === 'ножницы') ||
-      (choice === 'ножницы' && botChoice === 'бумага') ||
-      (choice === 'бумага' && botChoice === 'камень');
-    result = win ? 'Ты победил! +5 HC и +10 XP' : 'В этот раз победил бот.';
-    if (win) {
-      await upsertMember(ctx.chat.id, ctx.from);
-      await changeCoins(ctx.chat.id, ctx.from.id, 5, 'game_reward', 'RPS win');
-      await awardXP(ctx.chat.id, ctx.from.id, 10);
-    }
-  }
-  await ctx.reply(`✊ Твой выбор: ${choice}\n🤖 Выбор бота: ${botChoice}\n\n${result}`);
-});
-bot.command('guess', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'guess');
-  if (cooldown) return ctx.reply(`Подожди ${cooldown} сек. перед следующей попыткой.`);
-  const n = Number(ctx.message.text.split(/\s+/)[1]);
-  if (!Number.isInteger(n) || n < 1 || n > 5) return ctx.reply('Использование: /guess число (от 1 до 5)');
-  const answer = Math.floor(Math.random() * 5) + 1;
-  if (n === answer) {
-    await upsertMember(ctx.chat.id, ctx.from);
-    const balance = await changeCoins(ctx.chat.id, ctx.from.id, 8, 'game_reward', 'Guess win');
-    await awardXP(ctx.chat.id, ctx.from.id, 15);
-    return ctx.reply(`🎯 Верно! Выпало ${answer}.\nНаграда: 8 HC и 15 XP.\nБаланс: ${balance} HC`);
-  }
-  await ctx.reply(`Не угадал! Было число ${answer}. Попробуй ещё раз.`);
-});
-bot.command('quiz', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'quiz');
-  if (cooldown) return ctx.reply(`Подожди ${cooldown} сек. перед следующим вопросом.`);
-  const q = quizQuestions[Math.floor(Math.random() * quizQuestions.length)];
-  const key = `${ctx.chat.id}:${ctx.from.id}`;
-  pendingQuiz.set(key, q);
-  const rows = q.a.map((answer, i) => [Markup.button.callback(answer, `quiz:${i}:${ctx.from.id}`)]);
-  await ctx.reply(`🧠 ВИКТОРИНА\n\n${q.q}`, Markup.inlineKeyboard(rows));
-});
-bot.action(/^quiz:(\d+):(\d+)$/, async (ctx) => {
-  const [, choiceText, ownerText] = ctx.match;
-  if (String(ctx.from.id) !== ownerText) return ctx.answerCbQuery('Эта викторина предназначена тому, кто её запустил.', { show_alert: true });
-  const key = `${ctx.chat.id}:${ctx.from.id}`;
-  const q = pendingQuiz.get(key);
-  if (!q) return ctx.answerCbQuery('Вопрос уже завершён. Запусти /quiz снова.');
-  pendingQuiz.delete(key);
-  await ctx.answerCbQuery();
-  if (Number(choiceText) === q.correct) {
-    await upsertMember(ctx.chat.id, ctx.from);
-    await changeCoins(ctx.chat.id, ctx.from.id, 10, 'game_reward', 'Quiz win');
-    await awardXP(ctx.chat.id, ctx.from.id, 20);
-    await ctx.editMessageText(`✅ Верно! Награда: 10 HC и 20 XP.`);
-  } else {
-    await ctx.editMessageText(`❌ Неверно. Правильный ответ: ${q.a[q.correct]}.`);
-  }
-});
-
-function tttWinner(board) {
-  const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
-  for (const [a,b,c] of lines) if (board[a] && board[a] === board[b] && board[a] === board[c]) return board[a];
-  return board.every(Boolean) ? 'draw' : null;
-}
-function tttKeyboard(game) {
-  const cells = game.board.map((v,i) => Markup.button.callback(v || '·', `ttt:${game.id}:${i}:${game.userId}`));
-  return Markup.inlineKeyboard([cells.slice(0,3),cells.slice(3,6),cells.slice(6,9)]);
-}
-bot.command('ttt', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'ttt', 30);
-  if (cooldown) return ctx.reply(`Подожди ${cooldown} сек. перед новой партией.`);
-  const id = `${ctx.chat.id}_${ctx.from.id}`;
-  const game = { id, chatId: ctx.chat.id, userId: ctx.from.id, board: Array(9).fill(''), turn: 'X' };
-  tttGames.set(id, game);
-  await ctx.reply('❎ КРЕСТИКИ-НОЛИКИ\nТы играешь за X, бот — за O. Сделай ход:', tttKeyboard(game));
-});
-bot.action(/^ttt:([^:]+):(\d+):(\d+)$/, async (ctx) => {
-  const [, id, cellText, userText] = ctx.match;
-  if (String(ctx.from.id) !== userText) return ctx.answerCbQuery('Эта партия принадлежит другому игроку.', { show_alert: true });
-  const game = tttGames.get(id);
-  if (!game) return ctx.answerCbQuery('Партия завершена. Запусти /ttt снова.');
-  const cell = Number(cellText);
-  if (!Number.isInteger(cell) || cell < 0 || cell > 8 || game.board[cell] || game.turn !== 'X') return ctx.answerCbQuery('Этот ход недоступен.');
-  game.board[cell] = 'X';
-  let outcome = tttWinner(game.board);
-  if (!outcome) {
-    const free = game.board.map((v,i) => v ? -1 : i).filter(i => i >= 0);
-    const move = free[Math.floor(Math.random() * free.length)];
-    game.board[move] = 'O';
-    outcome = tttWinner(game.board);
-  }
-  await ctx.answerCbQuery();
-  if (outcome) {
-    tttGames.delete(id);
-    if (outcome === 'X') {
-      await awardXP(game.chatId, game.userId, 15);
-      await ctx.editMessageText('🏆 Ты выиграл! +15 XP.');
-    } else if (outcome === 'draw') {
-      await awardXP(game.chatId, game.userId, 5);
-      await ctx.editMessageText('🤝 Ничья! +5 XP.');
-    } else {
-      await ctx.editMessageText('🤖 В этот раз победил бот. Попробуй ещё раз: /ttt');
-    }
-  } else {
-    await ctx.editMessageText('❎ КРЕСТИКИ-НОЛИКИ\nТы — X, бот — O. Твой ход:', tttKeyboard(game));
-  }
-});
-
-bot.command('cards', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'cards', 60);
-  if (cooldown) return ctx.reply(`Новая карта будет доступна через ${cooldown} сек.`);
-  const suits = ['♠️', '♥️', '♦️', '♣️'];
-  const ranks = ['Туз', 'Король', 'Дама', 'Валет', '10', '9', '8', '7'];
-  const card = `${ranks[Math.floor(Math.random() * ranks.length)]} ${suits[Math.floor(Math.random() * suits.length)]}`;
-  await upsertMember(ctx.chat.id, ctx.from);
-  await awardXP(ctx.chat.id, ctx.from.id, 5);
-  await ctx.reply(`🃏 Твоя карта дня: ${card}\n+5 XP`);
-});
-bot.command('race', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  const cooldown = gameOnCooldown(ctx.chat.id, ctx.from.id, 'race', 60);
-  if (cooldown) return ctx.reply(`Следующая гонка будет доступна через ${cooldown} сек.`);
-  const names = ['Пчёлка Базз', 'Шмель Бум', 'Пчела Джет', 'Медовый Спидстер'];
-  const winner = names[Math.floor(Math.random() * names.length)];
-  await upsertMember(ctx.chat.id, ctx.from);
-  await awardXP(ctx.chat.id, ctx.from.id, 5);
-  await ctx.reply(`🏁 BEE RACE\n\n🐝 ${names.join('\n🐝 ')}\n\n🏆 Победитель: ${winner}\nЗа участие: +5 XP`);
-});
-bot.command('treasure', async (ctx) => {
-  if (!(await inBoundGroup(ctx))) return;
-  await upsertMember(ctx.chat.id, ctx.from);
-  const r = await pool.query(
-    `UPDATE group_members SET honeycoin=honeycoin+$3, treasure_claimed_at=NOW()
-     WHERE chat_id=$1 AND user_id=$2
-     AND (treasure_claimed_at IS NULL OR treasure_claimed_at <= NOW()-INTERVAL '24 hours')
-     RETURNING honeycoin`,
-    [ctx.chat.id, ctx.from.id, 0]
-  );
-  // Use a guarded transaction for the daily treasure claim.
-  if (!r.rowCount) return ctx.reply('🗺️ Сокровище уже найдено за последние 24 часа. Возвращайся завтра.');
-  const reward = Math.floor(Math.random() * 16) + 5;
-  const balance = await changeCoins(ctx.chat.id, ctx.from.id, reward, 'treasure', 'Daily treasure');
-  await awardXP(ctx.chat.id, ctx.from.id, 10);
-  await ctx.reply(`🧰 Ты нашёл сокровище!\nНаграда: ${reward} HC и 10 XP.\nБаланс: ${balance} HC`);
 });
 bot.command('quest', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
@@ -749,10 +557,6 @@ bot.command('equip',async(ctx)=>{
   await pool.query(`UPDATE group_members SET ${col}=$3 WHERE chat_id=$1 AND user_id=$2`,[ctx.chat.id,ctx.from.id,key]);
   await ctx.reply(`✨ Экипировано: ${item.icon} ${item.name}. Проверь /profile.`);
 });
-bot.command('bowling',async(ctx)=>{if(!(await inBoundGroup(ctx)))return;await ctx.replyWithDice('🎳');});
-bot.command('basket',async(ctx)=>{if(!(await inBoundGroup(ctx)))return;await ctx.replyWithDice('🏀');});
-bot.command('football',async(ctx)=>{if(!(await inBoundGroup(ctx)))return;await ctx.replyWithDice('⚽');});
-bot.command('spin',async(ctx)=>{if(!(await inBoundGroup(ctx)))return;await ctx.reply('🎡 Бросок без ставок и потери HC!');await ctx.replyWithDice('🎯');await upsertMember(ctx.chat.id,ctx.from);await awardXP(ctx.chat.id,ctx.from.id,3);await ctx.reply('✨ +3 XP за активность!');});
 
 
 // Moderation commands require reply-to-message targets.
