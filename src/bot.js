@@ -707,7 +707,7 @@ async function adminCoinAdjustment(ctx, action) {
   if (!(await requireModerator(ctx))) return;
   const target = await requireReplyTarget(ctx);
   if (!target) return;
-  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  const amount = Number(ctx.message.text.split(/\s+/)[1]);
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
     return ctx.reply('Укажи целое число от 1 до 1 000 000 000 HC. Пример: ответь на сообщение: /hc_add 5000');
   }
@@ -755,7 +755,7 @@ bot.command('hc_set', async ctx => {
   if (!(await requireModerator(ctx))) return;
   const target = await requireReplyTarget(ctx);
   if (!target) return;
-  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  const amount = Number(ctx.message.text.split(/\s+/)[1]);
   if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) {
     return ctx.reply('Укажи новый баланс от 0 до 1 000 000 000 HC. Пример: ответь на сообщение: /hc_set 25000');
   }
@@ -789,7 +789,7 @@ bot.command('hc_set', async ctx => {
 
 bot.command('hc_addall', async ctx => {
   if (!(await requireModerator(ctx))) return;
-  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  const amount = Number(ctx.message.text.split(/\s+/)[1]);
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000) {
     return ctx.reply('Укажи сумму от 1 до 10 000 000 HC. Пример: /hc_addall 1000');
   }
