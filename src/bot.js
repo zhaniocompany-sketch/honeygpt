@@ -5,22 +5,24 @@ import {
 } from './db.js';
 import { isProjectOwner, isBotModerator, requireModerator, requireGroupOwner } from './permissions.js';
 import { registerStarBattle } from './star-battle.js';
+import { registerDuelGames } from './duel-games.js';
 import { askHoneyAI, resetHoneyAI } from './honey-ai.js';
 
 const SHOP_ITEMS = {
-  honey_badge: { name: 'Значок пчелы', cost: 100, description: 'Коллекционный значок', type: 'collectible', icon: '🐝' },
-  honey_box: { name: 'Медовый сундук', cost: 180, description: 'Коллекционный сувенир', type: 'collectible', icon: '📦' },
-  lucky_clover: { name: 'Клевер удачи', cost: 250, description: 'Коллекционный сувенир', type: 'collectible', icon: '🍀' },
-  title_pro: { name: 'Титул «Профи»', cost: 300, description: 'Украшает профиль', type: 'title', icon: '🏆' },
-  title_legend: { name: 'Титул «Легенда»', cost: 900, description: 'Редкий титул профиля', type: 'title', icon: '👑' },
-  pet_bee: { name: 'Питомец-пчёлка', cost: 450, description: 'Показывается в профиле', type: 'pet', icon: '🐝' },
-  pet_bumble: { name: 'Питомец-шмель', cost: 650, description: 'Показывается в профиле', type: 'pet', icon: '🐻' },
-  frame_gold: { name: 'Золотая рамка', cost: 700, description: 'Золотой стиль профиля', type: 'frame', icon: '🟨' },
-  frame_neon: { name: 'Неоновая рамка', cost: 1100, description: 'Неоновый стиль профиля', type: 'frame', icon: '💠' }
+  honey_badge: { name: 'Значок пчелы', cost: 25000, description: 'Коллекционный значок', type: 'collectible', icon: '🐝' },
+  honey_box: { name: 'Медовый сундук', cost: 75000, description: 'Коллекционный сувенир', type: 'collectible', icon: '📦' },
+  lucky_clover: { name: 'Клевер удачи', cost: 150000, description: 'Коллекционный сувенир', type: 'collectible', icon: '🍀' },
+  title_pro: { name: 'Титул «Профи»', cost: 250000, description: 'Украшает профиль', type: 'title', icon: '🏆' },
+  title_legend: { name: 'Титул «Легенда»', cost: 2500000, description: 'Редкий титул профиля', type: 'title', icon: '👑' },
+  pet_bee: { name: 'Питомец-пчёлка', cost: 750000, description: 'Показывается в профиле', type: 'pet', icon: '🐝' },
+  pet_bumble: { name: 'Питомец-шмель', cost: 1500000, description: 'Показывается в профиле', type: 'pet', icon: '🐻' },
+  frame_gold: { name: 'Золотая рамка', cost: 1000000, description: 'Золотой стиль профиля', type: 'frame', icon: '🟨' },
+  frame_neon: { name: 'Неоновая рамка', cost: 3000000, description: 'Неоновый стиль профиля', type: 'frame', icon: '💠' }
 };
 
 const bot = new Telegraf(config.botToken);
 registerStarBattle(bot);
+registerDuelGames(bot);
 
 // Track every ordinary group message, including bot commands. This middleware
 // must be registered before command handlers so they cannot bypass the counter.
@@ -247,7 +249,7 @@ bot.command('help', async (ctx) => {
 /spin — анимированный бросок
 
 ЭКОНОМИКА И ПРОГРЕСС
-/daily — ежедневные 25 HC
+/daily — ежедневные 10 025 HC
 /quest — награда за ежедневное задание
 /pay СУММА — перевод (ответом на сообщение)
 /shop — магазин
@@ -375,7 +377,7 @@ bot.command('daily', async (ctx) => {
     await client.query('BEGIN');
     const r = await client.query(
       `UPDATE group_members
-       SET honeycoin = honeycoin + 25, daily_claimed_at = NOW(), daily_streak = CASE WHEN daily_claimed_at >= NOW() - INTERVAL '48 hours' THEN daily_streak + 1 ELSE 1 END
+       SET honeycoin = honeycoin + 10025, daily_claimed_at = NOW(), daily_streak = CASE WHEN daily_claimed_at >= NOW() - INTERVAL '48 hours' THEN daily_streak + 1 ELSE 1 END
        WHERE chat_id = $1 AND user_id = $2
          AND (daily_claimed_at IS NULL OR daily_claimed_at <= NOW() - INTERVAL '24 hours')
        RETURNING honeycoin`,
@@ -387,11 +389,11 @@ bot.command('daily', async (ctx) => {
     }
     await client.query(
       `INSERT INTO economy_transactions (user_id, amount, transaction_type, note)
-       VALUES ($1, 25, 'daily', 'Daily reward')`,
+       VALUES ($1, 10025, 'daily', 'Daily reward')`,
       [ctx.from.id]
     );
     await client.query('COMMIT');
-    await ctx.reply(`🍯 Получено 25 HC!\nБаланс: ${r.rows[0].honeycoin} HC`);
+    await ctx.reply(`🍯 Получено 10 025 HC!\nБаланс: ${r.rows[0].honeycoin} HC`);
   } catch (error) {
     await client.query('ROLLBACK');
     console.error('[daily]', error);
@@ -474,7 +476,7 @@ async function awardXP(chatId, userId, xp) {
 }
 bot.command('games', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
-  await ctx.reply('🎮 HONEY ARCADE\n/dice — кубик\n/rps — камень, ножницы, бумага\n/guess — угадай число\n/quiz — викторина\n/ttt — крестики-нолики против бота\n/cards — карта дня\n/race — пчелиные гонки\n/treasure — ежедневное сокровище\n\nИгры бесплатные, без ставок.');
+  await ctx.reply('🎮 HONEY ARCADE\n/dice — кубик\n/rps — камень, ножницы, бумага\n/guess — угадай число\n/quiz — викторина\n/duel — вызов участника: rps, dice или guess\n/ttt — крестики-нолики против бота\n/cards — карта дня\n/race — пчелиные гонки\n/treasure — ежедневное сокровище\n\nИгры бесплатные, без ставок.');
 });
 bot.command('rps', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
