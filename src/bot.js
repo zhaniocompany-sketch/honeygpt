@@ -290,6 +290,7 @@ bot.command('panel', async (ctx) => {
   ];
   if (await isBotModerator(ctx, ctx.from.id)) {
     buttons.unshift([Markup.button.callback('🛡️ Проверка прав бота', 'panel:permissions')]);
+    buttons.unshift([Markup.button.callback('🍯 Админ экономики', 'panel:admin_economy')]);
   }
   await ctx.reply('🍯 HONEYBOT CONTROL PANEL\nВыбери раздел:', Markup.inlineKeyboard(buttons));
 });
@@ -317,6 +318,12 @@ bot.action('panel:help', async (ctx) => {
   await ctx.answerCbQuery();
   await ctx.reply('Используй /help для просмотра всех команд.');
 });
+bot.action('panel:admin_economy', async ctx => {
+  await ctx.answerCbQuery();
+  if (!(await requireModerator(ctx))) return;
+  await ctx.reply('🍯 АДМИН ЭКОНОМИКИ\\nОтветь на сообщение участника:\\n/hc_add СУММА — выдать HC\\n/hc_remove СУММА — снять HC\\n/hc_set СУММА — установить баланс\\n/hc_history — история операций\\n\\n/hc_addall СУММА — выдать HC всем участникам группы.');
+});
+
 bot.action('panel:permissions', async (ctx) => {
   await ctx.answerCbQuery();
   if (!isGroup(ctx) || !(await ensureBoundGroup(ctx))) return;
@@ -747,18 +754,18 @@ bot.command('hc_set', async ctx => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const r = await client.query(
-      'UPDATE group_members SET honeycoin=$3 WHERE chat_id=$1 AND user_id=$2 RETURNING honeycoin',
-      [ctx.chat.id, target.id, amount]
-    );
-    const previous = Number(r.rows[0].honeycoin);
-    const old = await client.query(
-      'SELECT honeycoin FROM group_members WHERE chat_id=$1 AND user_id=$2',
+    const before = await client.query(
+      'SELECT honeycoin FROM group_members WHERE chat_id=$1 AND user_id=$2 FOR UPDATE',
       [ctx.chat.id, target.id]
     );
+    const previous = Number(before.rows[0]?.honeycoin ?? 0);
     await client.query(
-      'INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,\'admin_set\',$3)',
-      [target.id, amount - previous, `balance set by ${ctx.from.id}; previous query snapshot unavailable`]
+      'UPDATE group_members SET honeycoin=$3 WHERE chat_id=$1 AND user_id=$2',
+      [ctx.chat.id, target.id, amount]
+    );
+    await client.query(
+      'INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,\\'admin_set\\',$3)',
+      [target.id, amount - previous, `balance set by ${ctx.from.id}; previous=${previous}; new=${amount}`]
     );
     await client.query('COMMIT');
     await ctx.reply(`🛡️ Баланс ${target.first_name} установлен: ${amount} HC.`);
