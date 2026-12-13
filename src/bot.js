@@ -238,6 +238,8 @@ bot.command('help', async (ctx) => {
 ИГРЫ
 /games — игровые команды
 /rps — камень, ножницы, бумага
+/dice — PvP-кубик
+/guess — PvP-угадайка
 
 ЭКОНОМИКА И ПРОГРЕСС
 /daily — ежедневные 10 025 HC
@@ -771,7 +773,7 @@ bot.command('hc_set', async ctx => {
       [ctx.chat.id, target.id, amount]
     );
     await client.query(
-      'INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,\\'admin_set\\',$3)',
+      "INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,'admin_set',$3)",
       [target.id, amount - previous, `balance set by ${ctx.from.id}; previous=${previous}; new=${amount}`]
     );
     await client.query('COMMIT');
