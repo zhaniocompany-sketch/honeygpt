@@ -456,8 +456,15 @@ async function awardXP(chatId, userId, xp) {
 }
 bot.command('games', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
-  await ctx.reply('🎮 HONEY ARCADE\n/dice — кубик\n/rps — камень, ножницы, бумага\n/guess — угадай число\n/quiz — викторина\n/duel — вызов участника: rps, dice или guess\n/ttt — крестики-нолики против бота\n/cards — карта дня\n/race — пчелиные гонки\n/treasure — ежедневное сокровище\n\nИгры бесплатные, без ставок.');
+  await ctx.reply(`🎮 HONEY PvP ARENA
+Ответь на сообщение участника одной из команд:
+/rps — камень, ножницы, бумага
+/dice — соревнование на кубиках
+/guess — угадай число
+
+Все матчи проходят между двумя участниками. Победитель получает 500 HC от HoneyBot. Бот не играет против пользователей.`);
 });
+
 bot.command('quest', async (ctx) => {
   if (!(await inBoundGroup(ctx))) return;
   await upsertMember(ctx.chat.id, ctx.from);
