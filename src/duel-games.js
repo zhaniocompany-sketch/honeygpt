@@ -13,7 +13,7 @@ function gameKeyboard(id, mode) {
   ]]);
   if (mode === 'guess') return Markup.inlineKeyboard([[1,2,3,4,5].map(n =>
     Markup.button.callback(String(n), `pvp_move:${id}:${n}`)
-  )]]);
+  )]);
   return Markup.inlineKeyboard([[Markup.button.callback('🎲 Бросить кубик', `pvp_move:${id}:roll`)]]);
 }
 
