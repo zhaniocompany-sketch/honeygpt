@@ -112,6 +112,22 @@ export async function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (user_id);
     CREATE INDEX IF NOT EXISTS idx_modlogs_created ON moderation_logs (created_at DESC);
 
+
+    CREATE TABLE IF NOT EXISTS honey_duels (
+      id BIGSERIAL PRIMARY KEY,
+      chat_id BIGINT NOT NULL,
+      game_type TEXT NOT NULL CHECK (game_type IN ('rps','dice','guess')),
+      challenger_id BIGINT NOT NULL,
+      opponent_id BIGINT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','active','finished','cancelled')),
+      moves JSONB NOT NULL DEFAULT '{}'::jsonb,
+      winner_id BIGINT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      started_at TIMESTAMPTZ,
+      finished_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_honey_duels_status ON honey_duels(chat_id,status);
+
     CREATE TABLE IF NOT EXISTS honey_star_events (
       id BIGSERIAL PRIMARY KEY,
       chat_id BIGINT NOT NULL,
