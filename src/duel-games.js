@@ -11,7 +11,7 @@ function gameKeyboard(id, mode) {
     Markup.button.callback('✌️ Ножницы', `pvp_move:${id}:scissors`),
     Markup.button.callback('✋ Бумага', `pvp_move:${id}:paper`)
   ]]);
-  if (mode === 'guess') return Markup.inlineKeyboard([[[1,2,3,4,5].map(n =>
+  if (mode === 'guess') return Markup.inlineKeyboard([[1,2,3,4,5].map(n =>
     Markup.button.callback(String(n), `pvp_move:${id}:${n}`)
   )]]);
   return Markup.inlineKeyboard([[Markup.button.callback('🎲 Бросить кубик', `pvp_move:${id}:roll`)]]);
