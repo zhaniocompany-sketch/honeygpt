@@ -5,6 +5,7 @@ import {
 } from './db.js';
 import { isProjectOwner, isBotModerator, requireModerator, requireGroupOwner } from './permissions.js';
 import { registerStarBattle } from './star-battle.js';
+import { registerDuelGames } from './duel-games.js';
 import { askHoneyAI, resetHoneyAI } from './honey-ai.js';
 
 const SHOP_ITEMS = {
@@ -21,6 +22,7 @@ const SHOP_ITEMS = {
 
 const bot = new Telegraf(config.botToken);
 registerStarBattle(bot);
+registerDuelGames(bot);
 
 // Track every ordinary group message, including bot commands. This middleware
 // must be registered before command handlers so they cannot bypass the counter.
@@ -262,6 +264,13 @@ bot.command('help', async (ctx) => {
 УПРАВЛЕНИЕ
 /mod_add — добавить модератора (ответом)
 /mod_remove — снять модератора (ответом)
+
+/АДМИН ЭКОНОМИКИ (ответом на сообщение)
+/hc_add СУММА — выдать HC
+/hc_remove СУММА — снять HC
+/hc_set СУММА — установить баланс
+/hc_addall СУММА — выдать HC всем участникам
+/hc_history — последние операции участника
 
 🍯 HoneyBot — помощник вашей группы.`
   );
@@ -675,6 +684,132 @@ bot.command('clearwarns', async (ctx) => {
   await pool.query('DELETE FROM warnings WHERE user_id=$1', [target.id]);
   await logAction(ctx.from.id, target.id, 'clearwarns');
   await ctx.reply(`Предупреждения ${target.first_name} очищены.`);
+});
+
+
+async function adminCoinAdjustment(ctx, action) {
+  if (!(await requireModerator(ctx))) return;
+  const target = await requireReplyTarget(ctx);
+  if (!target) return;
+  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) {
+    return ctx.reply('Укажи целое число от 1 до 1 000 000 000 HC. Пример: ответь на сообщение: /hc_add 5000');
+  }
+  await upsertMember(ctx.chat.id, target);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let row;
+    if (action === 'add') {
+      const r = await client.query(
+        'UPDATE group_members SET honeycoin=honeycoin+$3 WHERE chat_id=$1 AND user_id=$2 RETURNING honeycoin',
+        [ctx.chat.id, target.id, amount]
+      );
+      row = r.rows[0];
+    } else {
+      const r = await client.query(
+        'UPDATE group_members SET honeycoin=honeycoin-$3 WHERE chat_id=$1 AND user_id=$2 AND honeycoin >= $3 RETURNING honeycoin',
+        [ctx.chat.id, target.id, amount]
+      );
+      row = r.rows[0];
+      if (!row) {
+        await client.query('ROLLBACK');
+        return ctx.reply('У участника недостаточно HC для списания.');
+      }
+    }
+    await client.query(
+      'INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,$3,$4)',
+      [target.id, action === 'add' ? amount : -amount, action === 'add' ? 'admin_add' : 'admin_remove', `by ${ctx.from.id} in ${ctx.chat.id}`]
+    );
+    await client.query('COMMIT');
+    await ctx.reply(`🛡️ Операция выполнена.\nУчастник: ${target.first_name}\nИзменение: ${action === 'add' ? '+' : '-'}${amount} HC\nНовый баланс: ${row.honeycoin} HC`);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('[admin coins]', error);
+    await ctx.reply('Не удалось изменить баланс. Проверь журнал сервера.');
+  } finally {
+    client.release();
+  }
+}
+
+bot.command('hc_add', ctx => adminCoinAdjustment(ctx, 'add'));
+bot.command('hc_remove', ctx => adminCoinAdjustment(ctx, 'remove'));
+
+bot.command('hc_set', async ctx => {
+  if (!(await requireModerator(ctx))) return;
+  const target = await requireReplyTarget(ctx);
+  if (!target) return;
+  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) {
+    return ctx.reply('Укажи новый баланс от 0 до 1 000 000 000 HC. Пример: ответь на сообщение: /hc_set 25000');
+  }
+  await upsertMember(ctx.chat.id, target);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = await client.query(
+      'UPDATE group_members SET honeycoin=$3 WHERE chat_id=$1 AND user_id=$2 RETURNING honeycoin',
+      [ctx.chat.id, target.id, amount]
+    );
+    const previous = Number(r.rows[0].honeycoin);
+    const old = await client.query(
+      'SELECT honeycoin FROM group_members WHERE chat_id=$1 AND user_id=$2',
+      [ctx.chat.id, target.id]
+    );
+    await client.query(
+      'INSERT INTO economy_transactions(user_id,amount,transaction_type,note) VALUES($1,$2,\'admin_set\',$3)',
+      [target.id, amount - previous, `balance set by ${ctx.from.id}; previous query snapshot unavailable`]
+    );
+    await client.query('COMMIT');
+    await ctx.reply(`🛡️ Баланс ${target.first_name} установлен: ${amount} HC.`);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('[admin set coins]', error);
+    await ctx.reply('Не удалось установить баланс.');
+  } finally {
+    client.release();
+  }
+});
+
+bot.command('hc_addall', async ctx => {
+  if (!(await requireModerator(ctx))) return;
+  const amount = Number(ctx.message.text.split(/\\s+/)[1]);
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000) {
+    return ctx.reply('Укажи сумму от 1 до 10 000 000 HC. Пример: /hc_addall 1000');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const updated = await client.query(
+      'UPDATE group_members SET honeycoin=honeycoin+$2 WHERE chat_id=$1 RETURNING user_id',
+      [ctx.chat.id, amount]
+    );
+    await client.query(
+      "INSERT INTO economy_transactions(user_id,amount,transaction_type,note) SELECT user_id,$2,'admin_bulk_add',$3 FROM group_members WHERE chat_id=$1",
+      [ctx.chat.id, amount, `bulk grant by ${ctx.from.id}`]
+    );
+    await client.query('COMMIT');
+    await ctx.reply(`🎁 Выдано по ${amount} HC участникам группы. Получателей: ${updated.rowCount}.`);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('[admin bulk coins]', error);
+    await ctx.reply('Не удалось выдать HC всем участникам.');
+  } finally {
+    client.release();
+  }
+});
+
+bot.command('hc_history', async ctx => {
+  if (!(await requireModerator(ctx))) return;
+  const target = await requireReplyTarget(ctx);
+  if (!target) return;
+  const r = await pool.query(
+    'SELECT amount,transaction_type,note,created_at FROM economy_transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10',
+    [target.id]
+  );
+  if (!r.rowCount) return ctx.reply('История операций пока пустая.');
+  const lines = r.rows.map(x => `${Number(x.amount) >= 0 ? '+' : ''}${x.amount} HC · ${x.transaction_type} · ${new Date(x.created_at).toLocaleString('ru-RU')}`);
+  await ctx.reply(`📜 Последние операции ${target.first_name}:\n\n${lines.join('\n')}`);
 });
 
 bot.command('mod_add', async (ctx) => {
